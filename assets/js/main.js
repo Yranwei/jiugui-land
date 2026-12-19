@@ -946,10 +946,13 @@ const BGM_LIST = [
   "assets/audio/bgm/07-damnation.wav",
 ];
 const BGM_VOLUME = 0.45;
+const BGM_ERR_MSG = "音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在";
 
 let bgmAudio = null;
 let bgmOn = false;
 let bgmIdx = -1;
+let bgmPlayToken = 0; // 播放代际计数，切歌/开关时自增
+let bgmFailStreak = 0; // 连续失败次数（上限 7）
 
 // 随便挑一首，别跟上一首撞
 function bgmPickIndex() {
@@ -959,20 +962,35 @@ function bgmPickIndex() {
   return i;
 }
 
+function bgmSetUi(on) {
+  if (!el.bgmBtn) return;
+  el.bgmBtn.classList.toggle("is-on", on);
+  el.bgmBtn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+// 切歌或暂停导致的 AbortError 忽略
+function bgmIsAbort(err) {
+  return !!(err && err.name === "AbortError");
+}
+
+function bgmFail() {
+  bgmOn = false;
+  bgmSetUi(false);
+  toast(BGM_ERR_MSG);
+}
+
 function bgmPlayNext(firstTime) {
   if (!bgmAudio) return;
+  const token = ++bgmPlayToken;
   bgmIdx = bgmPickIndex();
   bgmAudio.src = BGM_LIST[bgmIdx];
   if (!bgmOn) return;
   const p = bgmAudio.play();
   if (p && p.catch) {
-    p.catch(() => {
-      if (firstTime) {
-        bgmOn = false;
-        el.bgmBtn.classList.remove("is-on");
-        el.bgmBtn.setAttribute("aria-pressed", "false");
-        toast("音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在");
-      }
+    p.catch((err) => {
+      if (token !== bgmPlayToken) return; // 已有新操作，跳过
+      if (bgmIsAbort(err)) return;
+      if (firstTime) bgmFail();
     });
   }
 }
@@ -983,38 +1001,48 @@ function bindBgm() {
   bgmAudio = new Audio();
   bgmAudio.volume = BGM_VOLUME;
   bgmAudio.preload = "none";
+  bgmAudio.addEventListener("playing", () => {
+    bgmFailStreak = 0;
+  });
   bgmAudio.addEventListener("ended", () => {
     if (bgmOn) bgmPlayNext(false); // 放完一首自动接下一首
   });
   bgmAudio.addEventListener("error", () => {
-    if (bgmOn) bgmPlayNext(false);
+    if (!bgmOn) return;
+    bgmFailStreak += 1;
+    if (bgmFailStreak >= BGM_LIST.length) {
+      bgmPlayToken += 1; // 吊销旧的 play
+      bgmFail();
+      return;
+    }
+    bgmPlayNext(false); // 切下一首
   });
 
   el.bgmBtn.addEventListener("click", async () => {
     if (bgmOn) {
+      bgmPlayToken += 1; // 吊销旧的 play
       bgmAudio.pause();
       bgmOn = false;
-      el.bgmBtn.classList.remove("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "false");
+      bgmSetUi(false);
       return;
     }
     // 第一次点才真正去拉文件（preload=none，不占首屏流量）
     bgmOn = true;
+    bgmFailStreak = 0;
     if (!bgmAudio.src) {
       bgmIdx = bgmPickIndex();
       bgmAudio.src = BGM_LIST[bgmIdx];
     }
     // 先亮起来再等 play()，别让按钮看起来没反应（3MB 要拉一会儿）
-    el.bgmBtn.classList.add("is-on");
-    el.bgmBtn.setAttribute("aria-pressed", "true");
+    bgmSetUi(true);
+    const token = ++bgmPlayToken;
 
     try {
       await bgmAudio.play();
     } catch (err) {
-      bgmOn = false;
-      el.bgmBtn.classList.remove("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "false");
-      toast("音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在");
+      if (token !== bgmPlayToken) return; // 已有新操作，跳过
+      if (bgmIsAbort(err)) return;
+      bgmFail();
     }
   });
 
@@ -1022,8 +1050,8 @@ function bindBgm() {
   if (el.bgmNext) {
     el.bgmNext.addEventListener("click", () => {
       bgmOn = true;
-      el.bgmBtn.classList.add("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "true");
+      bgmFailStreak = 0;
+      bgmSetUi(true);
       bgmPlayNext(true);
       toast("换一首");
     });
