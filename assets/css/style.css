@@ -588,8 +588,27 @@ main {
   opacity: 0;
 }
 
-/* 原来这一块是打台词的白板 / 字幕，后来换成一排跟着音乐跳的柱子，
-   现在柱子也按用户要求整块删掉了，这个位置保持空白。 */
+/* 舞台中间的节奏条：一整张 <canvas>，由 main.js 用 2D 绘制。
+   柱子全部画在同一张位图上，不再有 40 个 DOM 节点逐帧改样式。 */
+.stage__viz {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  /* 底边骑在横栏上沿，柱子从横栏里往上涨 */
+  bottom: calc(var(--shelfh) - 2px);
+  transform: translateX(-50%);
+  width: min(72%, 560px);
+  height: calc(var(--imgw) * 0.62);
+  display: block;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.3s ease;
+}
+
+.stage__viz.is-off {
+  opacity: 0;
+  visibility: hidden;
+}
 
 /* 粒子层 */
 .burst {
@@ -1836,6 +1855,10 @@ body.is-party .corner-gif.is-settle {
 
   .stage__hint {
     font-size: 12px;
+  }
+
+  .stage__viz {
+    height: calc(var(--imgw) * 0.4);
   }
 
   :root {

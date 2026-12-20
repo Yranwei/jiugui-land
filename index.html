@@ -100,6 +100,9 @@
       <div class="burst" id="burst" aria-hidden="true"></div>
 
       <p class="stage__hint" id="stageHint">点一下她就跑出来，跑的时候可以摸头</p>
+
+      <!-- 舞台中间的节奏条：由 main.js 用 Canvas 2D 绘制（跟着背景音乐打拍子） -->
+      <canvas class="stage__viz" id="stageViz" aria-hidden="true"></canvas>
     </div>
 
     <div class="cta-row">
@@ -176,6 +179,14 @@
         <small>每次点击迸出的星星与爱心</small>
       </span>
       <input type="checkbox" class="switch" id="optParticles" checked />
+    </label>
+
+    <label class="row">
+      <span class="row__text">
+        <strong>节奏动画</strong>
+        <small>舞台中间跟着音乐打拍子的柱子</small>
+      </span>
+      <input type="checkbox" class="switch" id="optViz" checked />
     </label>
 
     <!-- 三路音量：语音（右下角那只）/ 音乐（背景音乐）/ 音效（其它） -->

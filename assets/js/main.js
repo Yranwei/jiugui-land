@@ -71,6 +71,7 @@ const defaultState = {
   count: 0,
   sound: true,
   particles: true,
+  viz: true,
   // 三路音量，各自 0–1；背景音乐默认 0.45（原来写死的 BGM_VOLUME）
   voice: 1,
   bgm: 0.45,
@@ -106,12 +107,14 @@ const el = {
   runnerTpl: $("#runnerTpl"),
   probe: $("#stageProbe"),
   stageHint: $("#stageHint"),
+  stageViz: $("#stageViz"),
   burst: $("#burst"),
   popBtn: $("#popBtn"),
   settingsDialog: $("#settingsDialog"),
   btnCreate: $("#btnCreate"),
   optSound: $("#optSound"),
   optParticles: $("#optParticles"),
+  optViz: $("#optViz"),
   btnReset: $("#btnReset"),
   cornerGif: $("#cornerGif"),
   cornerFront: $("#cornerGifFront"),
@@ -351,9 +354,229 @@ function burst(count = 9, spread = 1, x = null, y = null) {
   }
 }
 
-/* ---------------- 跑道上的节奏条：已整块删除 ---------------- */
-/* 原来是"跟着音乐跳动的柱子"，用户要求去掉，现在这块位置是空的，
-   连设置里那一项也删了（CSS 里的 .stage__viz 规则同样已清理）。 */
+/* ---------------- 跑道上的节奏条：单 Canvas 2D 绘制（跟着音乐打拍子） ---------------- */
+/* 不接 Web Audio（原因见 README），拍子还是用 96 BPM 的假时钟算。
+   上一版是 40 个 DOM 节点逐帧改 CSS 变量，现在改成一张 <canvas>：
+   - 柱子渐变 + 圆角预渲染成一张小图，每帧只做 40 次 drawImage，不再触发样式重算和合成层；
+   - 拍点噪声只在换拍时算一次，每帧只算 40 次 sin；
+   - 只在 state.viz 开启时跑 rAF；关掉或系统「减少动态效果」时不跑循环，只画一帧静态。 */
+const VIZ_BARS = 40;
+const VIZ_IDLE = 0.12; // 没音乐时的底线高度
+const VIZ_BPM = 96; // 打拍的速度（只影响动画节奏，不碰音频）
+const VIZ_BEAT = 60 / VIZ_BPM; // 一拍多少秒
+const VIZ_DPR_MAX = 2; // 高分屏最多按 2 倍分辨率画，足够清晰又不多耗性能
+const VIZ_LEVELS = 128; // 高度图集分 128 档，每帧直接 1:1 拷贝柱子，不再逐根缩放
+const VIZ_THEME = {
+  light: ["rgba(201, 112, 152, 0.28)", "rgba(214, 122, 162, 0.62)", "rgba(233, 148, 186, 0.86)"],
+  dark: ["rgba(201, 112, 152, 0.26)", "rgba(226, 138, 178, 0.62)", "rgba(255, 174, 208, 0.90)"],
+};
+
+let vizCanvas = null;
+let vizCtx = null;
+let vizSprite = null;
+let vizSpriteKey = "";
+let vizRaf = 0;
+let vizRo = null;
+let vizDemo = false; // ?viz=demo：没放音乐也让柱子跳，方便截图验收
+let vizDpr = 1;
+let vizBarPx = 8;
+let vizGapPx = 4;
+let vizStartPx = 0;
+let vizLastBeat = -1;
+const vizLevels = new Float32Array(VIZ_BARS);
+const vizHits = new Float32Array(VIZ_BARS);
+const vizBodies = new Float32Array(VIZ_BARS);
+
+// 伪随机（同一个 n 永远得到同一个数）：每根柱子每一拍"打多高"都靠它
+function vizNoise(n) {
+  const s = Math.sin(n * 12.9898) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+// 把一根满高的圆角渐变柱先画成小图，再按 128 档高度预渲染成一张横向图集；
+// 每帧只从图集里裁一档 1:1 贴上去，没有缩放开销。
+function vizBuildSprite() {
+  if (!vizCanvas || !vizCanvas.width || !vizCanvas.height) return;
+  const theme = readTheme() === "dark" ? "dark" : "light";
+  const H = vizCanvas.height;
+  const key = `${vizBarPx}x${H}:${theme}:${VIZ_LEVELS}`;
+  if (vizSprite && vizSpriteKey === key) return;
+  vizSpriteKey = key;
+
+  // 1) 单根满高柱子（胶囊圆角 + 从下到上的粉色渐变）
+  const one = document.createElement("canvas");
+  one.width = vizBarPx;
+  one.height = H;
+  const octx = one.getContext("2d");
+  const colors = VIZ_THEME[theme];
+  const grad = octx.createLinearGradient(0, H, 0, 0);
+  grad.addColorStop(0, colors[0]);
+  grad.addColorStop(0.46, colors[1]);
+  grad.addColorStop(1, colors[2]);
+  const r = Math.min(vizBarPx / 2, H / 2);
+  octx.beginPath();
+  octx.moveTo(r, 0);
+  octx.lineTo(vizBarPx - r, 0);
+  octx.quadraticCurveTo(vizBarPx, 0, vizBarPx, r);
+  octx.lineTo(vizBarPx, H - r);
+  octx.quadraticCurveTo(vizBarPx, H, vizBarPx - r, H);
+  octx.lineTo(r, H);
+  octx.quadraticCurveTo(0, H, 0, H - r);
+  octx.lineTo(0, r);
+  octx.quadraticCurveTo(0, 0, r, 0);
+  octx.closePath();
+  octx.fillStyle = grad;
+  octx.globalAlpha = 0.58;
+  octx.fill();
+
+  // 2) 128 档高度图集：第 l 格是高度为 l/128 的柱子，底部对齐
+  const atlas = document.createElement("canvas");
+  atlas.width = vizBarPx * VIZ_LEVELS;
+  atlas.height = H;
+  const actx = atlas.getContext("2d");
+  for (let l = 1; l <= VIZ_LEVELS; l += 1) {
+    const bh = Math.max(1, Math.round((l / VIZ_LEVELS) * H));
+    actx.drawImage(one, (l - 1) * vizBarPx, H - bh, vizBarPx, bh);
+  }
+  vizSprite = atlas;
+}
+
+// 只在尺寸变化时调用（ResizeObserver / resize），不在每帧里读布局
+function vizResize() {
+  if (!vizCanvas) return;
+  const w = Math.max(1, Math.round(vizCanvas.clientWidth));
+  const h = Math.max(1, Math.round(vizCanvas.clientHeight));
+  const dpr = Math.min(window.devicePixelRatio || 1, VIZ_DPR_MAX);
+  const pxW = Math.round(w * dpr);
+  const pxH = Math.round(h * dpr);
+  if (vizCanvas.width !== pxW || vizCanvas.height !== pxH) {
+    vizCanvas.width = pxW;
+    vizCanvas.height = pxH;
+  }
+  vizDpr = dpr;
+
+  const gap = Math.max(3, Math.min(7, window.innerWidth * 0.005)); // 同 CSS clamp(3px, 0.5vw, 7px)
+  vizGapPx = gap * dpr;
+  vizBarPx = Math.max(2, Math.round(Math.min(8, Math.max(2, (w - gap * (VIZ_BARS - 1)) / VIZ_BARS)) * dpr));
+  const total = vizBarPx * VIZ_BARS + vizGapPx * (VIZ_BARS - 1);
+  vizStartPx = (pxW - total) / 2;
+
+  vizBuildSprite();
+  vizPaint();
+}
+
+function vizPaint() {
+  if (!vizCtx || !vizSprite) return;
+  const H = vizCanvas.height;
+  vizCtx.clearRect(0, 0, vizCanvas.width, H);
+  let x = vizStartPx;
+  for (let i = 0; i < VIZ_BARS; i += 1) {
+    const l = Math.max(1, Math.min(VIZ_LEVELS, Math.round(vizLevels[i] * VIZ_LEVELS)));
+    const bh = Math.max(1, Math.round((l / VIZ_LEVELS) * H));
+    // 不缩放：从图集里直接裁出这一档高度，1:1 拷贝到画布上
+    vizCtx.drawImage(vizSprite, (l - 1) * vizBarPx, H - bh, vizBarPx, bh, x, H - bh, vizBarPx, bh);
+    x += vizBarPx + vizGapPx;
+  }
+}
+
+function vizPaintIdle() {
+  for (let i = 0; i < VIZ_BARS; i += 1) vizLevels[i] = VIZ_IDLE;
+  vizPaint();
+}
+
+function vizStep(now) {
+  vizRaf = 0;
+  if (!vizCanvas || !state.viz) return;
+
+  const playing = !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended);
+  const live = playing || vizDemo;
+  if (!live) {
+    // 没放音乐（也不是 ?viz=demo）就停在静态低柱，不再空跑 rAF
+    vizPaintIdle();
+    return;
+  }
+
+  const clock = playing ? bgmAudio.currentTime : now * 0.001;
+  const beatPos = clock / VIZ_BEAT;
+  const bi = Math.floor(beatPos);
+  const frac = beatPos - bi;
+  const kick = Math.pow(1 - frac, 2.6); // 每拍砸下来再回落
+  const kick2 = Math.pow(1 - ((frac * 2) % 1), 4) * 0.45; // 半拍再补一下小的
+  const sweep = 0.5 + 0.5 * Math.sin(clock * 0.85); // 慢慢涨落，像副歌
+  if (bi !== vizLastBeat) {
+    // 每一拍的随机高度只算一次，不放在 60fps 的循环里重复算
+    vizLastBeat = bi;
+    for (let i = 0; i < VIZ_BARS; i += 1) {
+      vizHits[i] = 0.35 + 0.65 * vizNoise(bi * 37 + i * 11);
+    }
+  }
+
+  for (let i = 0; i < VIZ_BARS; i += 1) {
+    const wob = 0.5 + 0.5 * Math.sin(clock * 2.7 + i * 0.7);
+    let v = (kick * 0.95 + kick2) * vizHits[i] * vizBodies[i] + wob * 0.2 * (1 - vizBodies[i] * 0.5);
+    v *= 0.72 + 0.5 * sweep;
+    v = Math.max(0, Math.min(1, v * 0.92));
+    const target = VIZ_IDLE + v * (1 - VIZ_IDLE) * 0.97; // 留 3% 顶，别被容器裁成平头
+    const cur = vizLevels[i];
+    // 起得快、落得慢，才像被打了一下的那种弹性
+    vizLevels[i] = target > cur ? cur + (target - cur) * 0.55 : cur * 0.88;
+  }
+
+  vizPaint();
+  if (state.viz) vizRaf = requestAnimationFrame(vizStep);
+}
+
+function vizSync() {
+  if (!vizCanvas || !vizCtx) return;
+  if (!state.viz) {
+    if (vizRaf) cancelAnimationFrame(vizRaf);
+    vizRaf = 0;
+    vizCanvas.classList.add("is-off");
+    return;
+  }
+  vizCanvas.classList.remove("is-off");
+  vizResize();
+  const active = vizDemo || !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended);
+  if (reduceMotion || !active) {
+    if (vizRaf) cancelAnimationFrame(vizRaf);
+    vizRaf = 0;
+    vizPaintIdle();
+    return;
+  }
+  if (!vizRaf) vizRaf = requestAnimationFrame(vizStep);
+}
+
+function vizRefreshTheme() {
+  if (!vizCanvas) return;
+  vizSprite = null;
+  vizSpriteKey = "";
+  vizBuildSprite();
+  vizPaint();
+}
+
+function vizInit() {
+  if (!el.stageViz) return;
+  vizCanvas = el.stageViz;
+  vizCtx = vizCanvas.getContext("2d");
+  if (!vizCtx) return;
+  vizDemo = new URLSearchParams(location.search).get("viz") === "demo";
+
+  for (let i = 0; i < VIZ_BARS; i += 1) {
+    vizLevels[i] = VIZ_IDLE;
+    vizBodies[i] = 1 - (i / (VIZ_BARS - 1)) * 0.6; // 低频那几根本来就更高
+  }
+
+  if (window.ResizeObserver) {
+    vizRo = new ResizeObserver(() => vizResize());
+    vizRo.observe(vizCanvas);
+  }
+  window.addEventListener("resize", vizResize);
+  // 音乐开始 / 暂停 / 放完 / 出错时重新判断：播放时 60fps 跑起来，停歌就停在静态低柱
+  if (bgmAudio) {
+    ["playing", "pause", "ended", "error"].forEach((ev) => bgmAudio.addEventListener(ev, vizSync));
+  }
+  vizSync();
+}
 
 /* 兼容原来的调用点：台词已经不下场了，这两个函数现在什么都不做，
    留着是为了不动 spawnRun / petRunner 那一堆调用点。 */
@@ -646,6 +869,7 @@ function paintVol(input, num, percent) {
 function bindSettings() {
   el.optSound.checked = state.sound;
   el.optParticles.checked = state.particles;
+  if (el.optViz) el.optViz.checked = state.viz;
   if (el.vols) el.vols.classList.toggle("is-off", !state.sound);
 
   el.optSound.addEventListener("change", () => {
@@ -668,6 +892,14 @@ function bindSettings() {
     state.particles = el.optParticles.checked;
     saveState();
   });
+
+  if (el.optViz) {
+    el.optViz.addEventListener("change", () => {
+      state.viz = el.optViz.checked;
+      saveState();
+      vizSync();
+    });
+  }
 
   // 三路音量：语音 / 音乐 / 音效
   [
@@ -1209,6 +1441,7 @@ function bindTheme() {
   // 一次点击 = 拽一下：动画靠 CSS 的 cordYank，这里只负责切主题、出声、重播动画
   btn.addEventListener("click", () => {
     setTheme(readTheme() === "dark" ? "light" : "dark");
+    vizRefreshTheme();
     playCordSound();
     btn.classList.remove("is-yank");
     void btn.offsetWidth; // 强制回流，连点也能每次都从头播
@@ -1281,6 +1514,7 @@ function init() {
   bindGuest();
   bindBgm();
   bindTheme();
+  vizInit();
   applyVolumes();
   resetIdle();
   startCorner();
