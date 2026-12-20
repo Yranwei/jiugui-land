@@ -44,27 +44,28 @@ my-corner/
 3. **点一下**：从 `<template id="runnerTpl">` 克隆一只，JS 算出「完全跑到屏幕外」需要的位移 `= 跑道一半 + 角色一半 + 12`，把她从这一侧屏幕外送到另一侧屏幕外，同时把 `--dur` 按速度算好（`RUN_SPEED = 0.42px/ms ≈ 420px/s`，单趟限制在 2s–6.8s 之间）。
 4. **同时好多只**：每次点击都是新建一份节点，互不影响，同屏最多 `MAX_RUNNERS = 10` 只；每只大小随机（`--k` 在 `K_MIN`–`K_MAX` = 0.42–0.76 倍之间，上限就是 `--imgw` 的原始尺寸，再大会顶出舞台；特邀嘉宾的上传图再乘 0.78，因为照片多半比她的头大一圈）、速度随机浮动 ±30%、起跑延迟 0–320ms，所以连点也不会完全叠在一起。跑完 `animationend` 直接把自己从 DOM 里删掉，不会越积越多。
 5. **跑动感**：外层 `.runner` 走 `translateX` 横穿，内层 `.bob` 叠加 `jellyRun` 挤压拉伸（按正弦曲线一伸一缩，`transform-origin` 在脚底，900ms 一轮、匀速不减速，所以不会一顿一顿）；图片本身用 `scaleX(var(--flip))` 处理朝向，素材朝左，往右跑时镜像。
-6. **台词已经整块下线，那个位置现在是节奏条**：舞台中间原来打台词的那块（`#stageSay`、`.stage__say`、`STAGE_SAY_MS`、`stageSay()`、`is-muted` 那一套）全部删掉了，`speakOn()` / `speak()` 留成空函数只为不动 `spawnRun()` / `petRunner()` 里那一堆调用点——所以现在她出场、被摸都**不出字**，只出声。中间那排跟着音乐跳的柱子已经改成 Canvas 优化版加回来了，细节见下面「舞台中间那块」。
+6. **台词已经整块下线，那个位置现在是节奏条**：舞台中间原来打台词的那块（`#stageSay`、`.stage__say`、`STAGE_SAY_MS`、`stageSay()`、`is-muted` 那一套）全部删掉了，`speakOn()` / `speak()` 留成空函数只为不动 `spawnRun()` / `petRunner()` 里那一堆调用点——所以现在她出场、被摸都**不出字**，只出声。中间那排跟着音乐跳的柱子现在是**真实频谱 + Canvas 优化版**，细节见下面「舞台中间那块」。
 7. 每次点击方向左右交替（`fromSide` 取反），所以下一只会从另一侧冲过来。
 8. **炫彩款**：每只出场时按 `CONFIG.rainbowChance`（默认 0.02，即 2% ≈ 平均 50 次一只）掷一次骰子，中了就加上 `.runner--rainbow`：多一层旋转的彩虹光晕（`.bob::before` 的 conic-gradient，3 秒转一圈）+ 图片本身 `hue-rotate` 色相流转（1.6 秒走完一圈色环，比原来的 3 秒快一档），还会说它自己那组台词、撒一把星星。另外有保底：连续 `CONFIG.rainbowPity`（默认 200）次没抽到，下一次必定给一只，避免运气背的时候点一整晚都见不到。
 
 9. **摸头**：她跑出来的时候，鼠标点她身上就算摸头——她整体被按扁再弹回来（`petSquish`，一次 340ms）、脑袋上撒几颗星星、说一句专属台词（`CONFIG.petLines`，炫彩款用 `CONFIG.rainbowPetLines`），同时一只灰紫色的手套从上方落下来在她头上摸。**按住她才摸**：按住不放就一直摸（每 720ms 按下来一次，她也跟着一下一下地 Q 弹），手松开就停；轻点一下也算摸了一下（最短 460ms）。点她**不会**再冒新的一只（事件被 `stopPropagation` 拦住），想叫新的就点空白处或按钮。
 
-### 舞台中间那块：跟着音乐打拍子的节奏条（Canvas 优化版）
+### 舞台中间那块：跟着音乐跳的节奏条（真实频谱 + Canvas 优化版）
 
 这块位置换过几次：
 
 1. 最早是打台词的（`#stageSay` / `.stage__say` / `STAGE_SAY_MS` / `stageSay()`），后来整块删掉，`speakOn()` / `speak()` 留成空函数只为不动 `spawnRun()` / `petRunner()` 那些调用点。
-2. 接着换成一排跟着背景音乐打拍子的柱子（40 个 DOM 节点每帧改 `--v` 变量）。
-3. 现在柱子用**单张 `<canvas>`** 画回来了（`#stageViz` / `.stage__viz`，`main.js` 的 `VIZ_BARS = 40`、`VIZ_IDLE = 0.12`、`VIZ_BPM = 96`，设置里「节奏动画」开关也回来了）。参数、观感都和原来一致，只是实现换成了 Canvas 2D：
-   - 渐变圆角柱子由 `vizBuildSprite()` 预渲染成 128 档高度的图集，每帧 `vizPaint()` 里只做 40 次 1:1 `drawImage`，不再缩放图片、也没有 40 个 DOM 节点逐帧改 CSS 变量导致的样式重算和合成层；
-   - 每拍的随机高度只在换拍时用 `vizNoise()` 算一次，不放进 60fps 的循环；
-   - 保持 60fps 全速 `requestAnimationFrame`（不降 30fps）；只在放歌（或 `?viz=demo`）时跑，暂停/没放歌就停在静态低柱、不再空跑；关闭设置里的「节奏动画」（`state.viz = false`）或系统是「减少动态效果」时同样不跑循环，只画一帧静态；
-   - 尺寸变化才通过 `ResizeObserver` / `resize` 重建画布，并限制最高 2 倍分辨率（`VIZ_DPR_MAX`），不在每帧里读布局；
-   - 放歌时用 `bgmAudio.currentTime` 打拍，`?viz=demo` 可以不开音乐看效果；
-   - 浅色/深色主题各有对应柱色（`VIZ_THEME`），拉灯换主题时会通过 `vizRefreshTheme()` 重画那张小图。
+2. 接着换成一排跟着背景音乐打拍子的柱子（40 个 DOM 节点每帧改 `--v` 变量，96 BPM 假时钟）。
+3. 现在用**真实音频频谱 + 单张 `<canvas>`** 重新做回来了（`#stageViz` / `.stage__viz`，设置里「节奏动画」开关也回来了）。观感（粉色渐变圆角柱、位置、高度、待机呼吸波）和原来一致，但内容是真的跟着音乐起伏，不是固定 BPM 假动画：
+   - **离线分析真频谱**：正在响的那首 mp3 会再 `fetch` 一份（`cache: "force-cache"`，通常直接命中 HTTP 缓存），用 `OfflineAudioContext.decodeAudioData()` 统一按 22.05kHz 解码，再在 `vizAnalyzeTrack()` 里做 1024 点 FFT：每秒 30 帧、40 条对数频段（55Hz → min(16kHz, 奈奎斯特×0.92)），每根柱按自己在整首歌里的 p12~p96 归一化，再做一次快起慢落平滑，最后压成 `Uint8Array` 缓存（75 秒约 90KB，3 分钟约 225KB），解码后的 `AudioBuffer` 用完即弃。
+   - **不卡页面**：分析每算 24 帧通过 `MessageChannel` 让一次主线程（最长那首 08 约 3 分钟，分析约 0.6 秒，分析期间最大帧间隔 ~17ms）；`AbortController` 会在切歌时中止上一首还没算完的分析，只分析真正在响的那首。离线解码用的是独立的 `OfflineAudioContext`，**不接 `createMediaElementSource`，完全不碰 `<audio>` 的出声链路**。
+   - **播放时零 FFT**：`vizStep()` 只按 `bgmAudio.currentTime × 30` 查表、相邻两帧线性插值到 60fps，所以真正跟着当前歌曲的鼓点/频谱起伏，运行期没有频谱计算。
+   - **Canvas 2D 绘制**：渐变圆角柱（顶部圆角）由 `vizBuildSprite()` 预渲染成 128 档高度的图集，每帧 `vizPaint()` 里只做 40 次 1:1 `drawImage`，没有缩放、没有 40 个 DOM 节点逐帧改 CSS 变量导致的样式重算和合成层；尺寸变化才通过 `ResizeObserver` / `resize` 重建画布，最高 2 倍分辨率（`VIZ_DPR_MAX`），不在每帧读布局。
+   - **待机与降级**：没放歌 / 暂停 / 当前歌还在分析的几百毫秒里，恢复原来那条 `VIZ_IDLE` 轻呼吸波，60fps 一直在动；放歌时切到真实频谱。系统「减少动态效果」时只画一帧静态；设置里的「节奏动画」（`state.viz`）关掉会隐藏画布并停掉 rAF。
+   - 浅色/深色主题各有对应柱色（`VIZ_THEME`），拉灯换主题时会通过 `vizRefreshTheme()` 重画图集。
+   - 之前那个 `?viz=demo` 假动画预览已经删掉，现在没有假频谱模式了。
 
-**留一条经验**（以后再加任何"跟着音乐动"的东西都先读这段）：第一版是用 Web Audio 的 `AnalyserNode` 读真频谱，结果一开音乐就没声音、页面还卡住——`createMediaElementSource()` 会把 `<audio>` 整个拽进 `AudioContext`，只要上下文不是 running（自动播放策略、设备切换、切后台都会），整条音频就静音，上下文和播放器抢时钟时还会拖住主线程。**音频路径就保持一个裸 `<audio>` 元素，不要接 Web Audio。**
+**留一条经验**（以后再加任何"跟着音乐动"的东西都先读这段）：第一版是用 Web Audio 的 `AnalyserNode` 读真频谱，结果一开音乐就没声音、页面还卡住——`createMediaElementSource()` 会把 `<audio>` 整个拽进 `AudioContext`，只要上下文不是 running（自动播放策略、设备切换、切后台都会），整条音频就静音，上下文和播放器抢时钟时还会拖住主线程。**播放链路保持一个裸 `<audio>` 元素，不要接 `createMediaElementSource`；要做真频谱就单独 `fetch` + `OfflineAudioContext.decodeAudioData()` 离线分析。**
 
 ### 摸头的那只手：手套动画（跑道上的和右下角的共用）
 
@@ -204,7 +205,7 @@ git push -u origin main
 | Q 弹快慢 | `style.css` → `jellyRun 900ms` |
 | 总是从同一边出来 | `main.js` 的 `runOnce()` 里去掉 `fromSide = -fromSide;` 这一行 |
 | 舞台上方那行提示字 | `CONFIG.hintText` / `CONFIG.idleLine`（台词已经整块下线，`speakOn()` 现在是空函数） |
-| 节奏条柱子数量 / 打拍速度 | `main.js` → `VIZ_BARS`（默认 40）、`VIZ_BPM`（默认 96）；设置里的「节奏动画」开关管 `state.viz` |
+| 节奏条柱子数量 / 分析参数 | `main.js` → `VIZ_BARS`（默认 40）、`VIZ_ANALYSIS_FPS`（30）、`VIZ_FFT_SIZE`（1024）、`VIZ_BAND_LOW` / `VIZ_BAND_HIGH`（55 / 16000）；设置里的「节奏动画」开关管 `state.viz` |
 | 摸头左右摆多大 | `style.css` → `@keyframes gloveRoll` 里的 `translateX` 百分比（±14%；想更大就加到 ±20%，别超过 ±25%，手会滑出她脑袋） |
 | 摸头时说的话 | `CONFIG.petLines`（普通）/ `CONFIG.rainbowPetLines`（炫彩） |
 | 摸头的手感 | `style.css` → `@keyframes petSquish` 的三个 `scale` 数值 + `petSquish 340ms` |
@@ -294,7 +295,7 @@ git push -u origin main
 - 大图别用「一次性全预取」。先取马上要显示的那张，其余的放到 `requestIdleCallback` 里。
 - 序列图是「一行 N 帧」的大长条，解码后非常吃内存（7392×365 一张就要约 10MB 显存/内存），**帧数能少则少、尺寸按实际显示尺寸的 1–2 倍来**，别按原 GIF 的 1280×720 直接拼。
 - 动画**尽量只用 `transform` / `opacity`**（能走合成层，不触发重排重绘）；`background-position` 逐帧（右下角那套）虽然要重绘，但盒子只有 176px，可以接受。
-- 别给 `<audio>` 接 Web Audio（见第二节那条经验），也别在滚动/动画里读 `getBoundingClientRect()`。
+- 别给 `<audio>` 接 `createMediaElementSource`（见第二节那条经验；离线 `decodeAudioData` 可以），也别在滚动/动画里读 `getBoundingClientRect()`。
 
 ## 十一、音量（语音 / 音乐 / 音效）
 

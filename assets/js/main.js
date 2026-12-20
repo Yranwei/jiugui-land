@@ -354,18 +354,22 @@ function burst(count = 9, spread = 1, x = null, y = null) {
   }
 }
 
-/* ---------------- 跑道上的节奏条：单 Canvas 2D 绘制（跟着音乐打拍子） ---------------- */
-/* 不接 Web Audio（原因见 README），拍子还是用 96 BPM 的假时钟算。
-   上一版是 40 个 DOM 节点逐帧改 CSS 变量，现在改成一张 <canvas>：
-   - 柱子渐变 + 圆角预渲染成一张小图，每帧只做 40 次 drawImage，不再触发样式重算和合成层；
-   - 拍点噪声只在换拍时算一次，每帧只算 40 次 sin；
-   - 只在 state.viz 开启时跑 rAF；关掉或系统「减少动态效果」时不跑循环，只画一帧静态。 */
+/* ---------------- 跑道上的节奏条：真正的音频频谱（Canvas 2D + 离线分析） ---------------- */
+/* 播放音乐时，把同一首 mp3 再 fetch 一份，用 OfflineAudioContext.decodeAudioData() 解码后，
+   在后台分片做 1024 点 FFT（每秒 30 帧），压成 40 条对数频段的 Uint8Array 包络并缓存；
+   播放时只按 bgmAudio.currentTime 查表 + 线性插值到 60fps，所以播放链路完全没碰 Web Audio
+   （不接 createMediaElementSource，不会静音/卡顿），运行期也没有 FFT 开销。
+   没放音乐（或当前歌还没分析完）时，回到原来那条轻呼吸待机波；设置里的「节奏动画」开关继续管 state.viz。 */
 const VIZ_BARS = 40;
 const VIZ_IDLE = 0.12; // 没音乐时的底线高度
-const VIZ_BPM = 96; // 打拍的速度（只影响动画节奏，不碰音频）
-const VIZ_BEAT = 60 / VIZ_BPM; // 一拍多少秒
 const VIZ_DPR_MAX = 2; // 高分屏最多按 2 倍分辨率画，足够清晰又不多耗性能
 const VIZ_LEVELS = 128; // 高度图集分 128 档，每帧直接 1:1 拷贝柱子，不再逐根缩放
+const VIZ_ANALYSIS_FPS = 30; // 离线分析帧率，播放时插值到 60fps
+const VIZ_FFT_SIZE = 1024; // FFT 点数
+const VIZ_BAND_LOW = 55; // 第一条频段从 55Hz 开始
+const VIZ_BAND_HIGH = 16000; // 最后一条频段封顶 16kHz（实际还会受采样率奈奎斯特限制）
+const VIZ_ANALYSIS_CHUNK = 24; // 每算这么多帧让一次主线程，避免分析时卡住页面
+
 const VIZ_THEME = {
   light: ["rgba(201, 112, 152, 0.28)", "rgba(214, 122, 162, 0.62)", "rgba(233, 148, 186, 0.86)"],
   dark: ["rgba(201, 112, 152, 0.26)", "rgba(226, 138, 178, 0.62)", "rgba(255, 174, 208, 0.90)"],
@@ -377,20 +381,259 @@ let vizSprite = null;
 let vizSpriteKey = "";
 let vizRaf = 0;
 let vizRo = null;
-let vizDemo = false; // ?viz=demo：没放音乐也让柱子跳，方便截图验收
 let vizDpr = 1;
 let vizBarPx = 8;
 let vizGapPx = 4;
 let vizStartPx = 0;
-let vizLastBeat = -1;
+let vizLoadingUrl = "";
+let vizAbort = null;
+let vizFailed = null;
+const vizCache = new Map(); // url -> { fps, frames, duration, data: Uint8Array }
 const vizLevels = new Float32Array(VIZ_BARS);
-const vizHits = new Float32Array(VIZ_BARS);
-const vizBodies = new Float32Array(VIZ_BARS);
 
-// 伪随机（同一个 n 永远得到同一个数）：每根柱子每一拍"打多高"都靠它
-function vizNoise(n) {
-  const s = Math.sin(n * 12.9898) * 43758.5453;
-  return s - Math.floor(s);
+function vizAbortError() {
+  try {
+    return new DOMException("Aborted", "AbortError");
+  } catch (e) {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    return err;
+  }
+}
+
+// 零延迟让出主线程（比 setTimeout(0) 少一次 4ms 的钳制，分析时页面动画不卡）
+let vizYieldChannel = null;
+const vizYieldQueue = [];
+function vizYield() {
+  return new Promise((resolve) => {
+    if (!vizYieldChannel && typeof MessageChannel === "function") {
+      vizYieldChannel = new MessageChannel();
+      vizYieldChannel.port1.onmessage = () => {
+        const next = vizYieldQueue.shift();
+        if (next) next();
+      };
+    }
+    if (vizYieldChannel) {
+      vizYieldQueue.push(resolve);
+      vizYieldChannel.port2.postMessage(0);
+      return;
+    }
+    setTimeout(resolve, 0);
+  });
+}
+
+// 只借 OfflineAudioContext 做 decodeAudioData：它不参与播放，也不会像
+// createMediaElementSource 那样把 <audio> 的出声链路接管走。
+// 统一按 22.05kHz 解码：前七首本来就是 22.05kHz 单声道，不会重采样；
+// 第八首会降到 22.05kHz，40 条柱子覆盖到约 10kHz 已经够用，内存和解码都省一半。
+function vizDecodeAudio(arrayBuffer) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (OAC) {
+    try {
+      return new OAC(1, 1, 22050).decodeAudioData(arrayBuffer);
+    } catch (e) {}
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) return new AC().decodeAudioData(arrayBuffer);
+  return Promise.reject(new Error("decodeAudioData unavailable"));
+}
+
+function vizFftPlan(n) {
+  const bits = Math.round(Math.log2(n));
+  const rev = new Uint16Array(n);
+  for (let i = 0; i < n; i += 1) {
+    let x = i;
+    let r = 0;
+    for (let b = 0; b < bits; b += 1) {
+      r = (r << 1) | (x & 1);
+      x >>= 1;
+    }
+    rev[i] = r;
+  }
+  const half = n >> 1;
+  const cos = new Float32Array(half);
+  const sin = new Float32Array(half);
+  for (let i = 0; i < half; i += 1) {
+    const a = (Math.PI * 2 * i) / n;
+    cos[i] = Math.cos(a);
+    sin[i] = Math.sin(a);
+  }
+  const win = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) win[i] = 0.5 - 0.5 * Math.cos((Math.PI * 2 * i) / (n - 1));
+  return { n, rev, cos, sin, win };
+}
+
+// 原地 radix-2 FFT
+function vizFft(re, im, plan) {
+  const n = plan.n;
+  const rev = plan.rev;
+  const cos = plan.cos;
+  const sin = plan.sin;
+  for (let i = 0; i < n; i += 1) {
+    const j = rev[i];
+    if (j > i) {
+      const tr = re[i];
+      re[i] = re[j];
+      re[j] = tr;
+      const ti = im[i];
+      im[i] = im[j];
+      im[j] = ti;
+    }
+  }
+  for (let size = 2; size <= n; size <<= 1) {
+    const half = size >> 1;
+    const step = n / size;
+    for (let i = 0; i < n; i += size) {
+      for (let j = 0, k = 0; j < half; j += 1, k += step) {
+        const c = cos[k];
+        const s = sin[k];
+        const ri = re[i + j + half];
+        const ii = im[i + j + half];
+        const tr = ri * c + ii * s;
+        const ti = ii * c - ri * s;
+        const ur = re[i + j];
+        const ui = im[i + j];
+        re[i + j] = ur + tr;
+        im[i + j] = ui + ti;
+        re[i + j + half] = ur - tr;
+        im[i + j + half] = ui - ti;
+      }
+    }
+  }
+}
+
+// 40 条对数频段：55Hz → min(16kHz, 采样率/2 × 0.92)
+function vizBandRanges(sampleRate, fftSize) {
+  const half = fftSize >> 1;
+  const binHz = sampleRate / fftSize;
+  const high = Math.min(VIZ_BAND_HIGH, (sampleRate / 2) * 0.92);
+  const ratio = Math.pow(high / VIZ_BAND_LOW, 1 / VIZ_BARS);
+  const ranges = new Uint16Array(VIZ_BARS * 2);
+  for (let b = 0; b < VIZ_BARS; b += 1) {
+    const f1 = VIZ_BAND_LOW * Math.pow(ratio, b);
+    const f2 = VIZ_BAND_LOW * Math.pow(ratio, b + 1);
+    const k1 = Math.max(1, Math.round(f1 / binHz));
+    const k2 = Math.max(k1, Math.min(half, Math.round(f2 / binHz)));
+    ranges[b * 2] = k1;
+    ranges[b * 2 + 1] = k2;
+  }
+  return ranges;
+}
+
+// 离线分析一首歌：fetch 同一份文件 → 解码 → 30fps 逐帧 FFT → 40 频段包络（Uint8Array）
+// 只保留压缩后的包络（75 秒约 90KB），解码后的 AudioBuffer 用完即弃。
+async function vizAnalyzeTrack(url, signal) {
+  const check = () => {
+    if (signal && signal.aborted) throw vizAbortError();
+  };
+  const res = await fetch(url, signal ? { signal, cache: "force-cache" } : { cache: "force-cache" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const raw = await res.arrayBuffer();
+  check();
+  const buffer = await vizDecodeAudio(raw);
+  check();
+
+  const sr = buffer.sampleRate;
+  const len = buffer.length;
+  const dur = buffer.duration;
+  const frames = Math.max(1, Math.ceil(dur * VIZ_ANALYSIS_FPS));
+  const plan = vizFftPlan(VIZ_FFT_SIZE);
+  const ranges = vizBandRanges(sr, VIZ_FFT_SIZE);
+  const half = VIZ_FFT_SIZE >> 1;
+  const win = plan.win;
+  const re = new Float32Array(VIZ_FFT_SIZE);
+  const im = new Float32Array(VIZ_FFT_SIZE);
+  const left = buffer.getChannelData(0);
+  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : null;
+  const rawBands = new Float32Array(frames * VIZ_BARS);
+  const hop = sr / VIZ_ANALYSIS_FPS;
+
+  for (let f = 0; f < frames; f += 1) {
+    const start = Math.round(f * hop) - half;
+    for (let i = 0; i < VIZ_FFT_SIZE; i += 1) {
+      const idx = start + i;
+      let s = 0;
+      if (idx >= 0 && idx < len) s = right ? (left[idx] + right[idx]) * 0.5 : left[idx];
+      re[i] = s * win[i];
+      im[i] = 0;
+    }
+    vizFft(re, im, plan);
+    const row = f * VIZ_BARS;
+    for (let b = 0; b < VIZ_BARS; b += 1) {
+      const k1 = ranges[b * 2];
+      const k2 = ranges[b * 2 + 1];
+      let sum = 0;
+      for (let k = k1; k <= k2; k += 1) {
+        const x = re[k];
+        const y = im[k];
+        sum += x * x + y * y;
+      }
+      rawBands[row + b] = Math.log1p(Math.sqrt(sum / (k2 - k1 + 1)));
+    }
+    if ((f + 1) % VIZ_ANALYSIS_CHUNK === 0) {
+      await vizYield();
+      check();
+    }
+  }
+
+  // 每根柱子按自己在整首歌里的 p12~p96 归一化，避免低频太高压掉高频
+  const bandBuf = new Float32Array(frames);
+  const sorted = new Float32Array(frames);
+  const norm = new Float32Array(frames * VIZ_BARS);
+  for (let b = 0; b < VIZ_BARS; b += 1) {
+    for (let f = 0; f < frames; f += 1) bandBuf[f] = rawBands[f * VIZ_BARS + b];
+    sorted.set(bandBuf);
+    sorted.sort();
+    const lo = sorted[Math.floor((frames - 1) * 0.12)];
+    const hi = sorted[Math.floor((frames - 1) * 0.96)];
+    const span = hi - lo;
+    for (let f = 0; f < frames; f += 1) {
+      let v = span > 0.02 ? (bandBuf[f] - lo) / span : 0;
+      if (v < 0) v = 0;
+      else if (v > 1) v = 1;
+      norm[f * VIZ_BARS + b] = v;
+    }
+  }
+
+  // 30fps 下做一次"快起慢落"的平滑，播放时再插值到 60fps，柱子不会抖成噪点
+  const data = new Uint8Array(frames * VIZ_BARS);
+  for (let b = 0; b < VIZ_BARS; b += 1) {
+    let smooth = 0;
+    for (let f = 0; f < frames; f += 1) {
+      const target = norm[f * VIZ_BARS + b];
+      smooth = target > smooth ? smooth + (target - smooth) * 0.62 : smooth + (target - smooth) * 0.14;
+      const clamped = smooth < 0 ? 0 : smooth > 1 ? 1 : smooth;
+      data[f * VIZ_BARS + b] = Math.round(Math.pow(clamped, 0.85) * 255);
+    }
+  }
+
+  return { url, fps: VIZ_ANALYSIS_FPS, frames, duration: dur, data };
+}
+
+// 切歌时只分析「当前这首」：新请求会中止上一首还没算完的分析，避免连点换歌时白算
+function vizPreloadTrack(url) {
+  if (!url || !state.viz) return;
+  if (vizCache.has(url)) return;
+  if (vizFailed && vizFailed.has(url)) return;
+  if (vizLoadingUrl === url) return;
+  if (vizAbort) vizAbort.abort();
+
+  const ctrl = new AbortController();
+  vizAbort = ctrl;
+  vizLoadingUrl = url;
+  vizAnalyzeTrack(url, ctrl.signal)
+    .then((data) => {
+      vizCache.set(url, data);
+    })
+    .catch((err) => {
+      if (err && err.name === "AbortError") return;
+      if (!vizFailed) vizFailed = new Set();
+      vizFailed.add(url);
+    })
+    .finally(() => {
+      if (vizAbort === ctrl) vizAbort = null;
+      if (vizLoadingUrl === url) vizLoadingUrl = "";
+    });
 }
 
 // 把一根满高的圆角渐变柱先画成小图，再按 128 档高度预渲染成一张横向图集；
@@ -488,38 +731,34 @@ function vizStep(now) {
   vizRaf = 0;
   if (!vizCanvas || !state.viz) return;
 
-  const playing = !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended);
-  const live = playing || vizDemo;
-  if (!live) {
-    // 没放音乐（也不是 ?viz=demo）就停在静态低柱，不再空跑 rAF
-    vizPaintIdle();
-    return;
-  }
+  const playing = !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended && bgmAudio.readyState >= 2);
+  const url = bgmIdx >= 0 ? BGM_LIST[bgmIdx] : "";
+  const track = playing && url ? vizCache.get(url) : null;
 
-  const clock = playing ? bgmAudio.currentTime : now * 0.001;
-  const beatPos = clock / VIZ_BEAT;
-  const bi = Math.floor(beatPos);
-  const frac = beatPos - bi;
-  const kick = Math.pow(1 - frac, 2.6); // 每拍砸下来再回落
-  const kick2 = Math.pow(1 - ((frac * 2) % 1), 4) * 0.45; // 半拍再补一下小的
-  const sweep = 0.5 + 0.5 * Math.sin(clock * 0.85); // 慢慢涨落，像副歌
-  if (bi !== vizLastBeat) {
-    // 每一拍的随机高度只算一次，不放在 60fps 的循环里重复算
-    vizLastBeat = bi;
+  if (track) {
+    // 真实频谱：按 currentTime 从 30fps 包络里取相邻两帧，插值到 60fps
+    const pos = Math.min(track.frames - 1, Math.max(0, bgmAudio.currentTime * track.fps));
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(track.frames - 1, i0 + 1);
+    const mix = pos - i0;
+    const row0 = i0 * VIZ_BARS;
+    const row1 = i1 * VIZ_BARS;
+    const data = track.data;
     for (let i = 0; i < VIZ_BARS; i += 1) {
-      vizHits[i] = 0.35 + 0.65 * vizNoise(bi * 37 + i * 11);
+      const a = data[row0 + i];
+      const b = data[row1 + i];
+      const u = (a + (b - a) * mix) / 255;
+      const v = Math.pow(u, 0.85);
+      vizLevels[i] = VIZ_IDLE + v * (1 - VIZ_IDLE) * 0.97; // 留 3% 顶，别被容器裁成平头
     }
-  }
-
-  for (let i = 0; i < VIZ_BARS; i += 1) {
-    const wob = 0.5 + 0.5 * Math.sin(clock * 2.7 + i * 0.7);
-    let v = (kick * 0.95 + kick2) * vizHits[i] * vizBodies[i] + wob * 0.2 * (1 - vizBodies[i] * 0.5);
-    v *= 0.72 + 0.5 * sweep;
-    v = Math.max(0, Math.min(1, v * 0.92));
-    const target = VIZ_IDLE + v * (1 - VIZ_IDLE) * 0.97; // 留 3% 顶，别被容器裁成平头
-    const cur = vizLevels[i];
-    // 起得快、落得慢，才像被打了一下的那种弹性
-    vizLevels[i] = target > cur ? cur + (target - cur) * 0.55 : cur * 0.88;
+  } else {
+    // 待机（没放歌 / 正在分析 / 暂停）：跟原来一样的轻呼吸波，60fps 一直在动
+    const t = now * 0.001;
+    for (let i = 0; i < VIZ_BARS; i += 1) {
+      const target = VIZ_IDLE * (0.62 + 0.38 * Math.sin(t * 1.4 + i * 0.42));
+      const cur = vizLevels[i];
+      vizLevels[i] = target > cur ? cur + (target - cur) * 0.55 : cur * 0.88;
+    }
   }
 
   vizPaint();
@@ -536,8 +775,11 @@ function vizSync() {
   }
   vizCanvas.classList.remove("is-off");
   vizResize();
-  const active = vizDemo || !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended);
-  if (reduceMotion || !active) {
+  // 只给「正在响」的这首做分析：暂停/出错/切歌路上（readyState 还没到 2）都不去拉文件，避免白跑请求
+  const playing = !!(bgmOn && bgmAudio && !bgmAudio.paused && !bgmAudio.ended && bgmAudio.readyState >= 2);
+  const url = playing && bgmIdx >= 0 ? BGM_LIST[bgmIdx] : "";
+  if (url && !vizCache.has(url) && !(vizFailed && vizFailed.has(url))) vizPreloadTrack(url);
+  if (reduceMotion) {
     if (vizRaf) cancelAnimationFrame(vizRaf);
     vizRaf = 0;
     vizPaintIdle();
@@ -559,19 +801,15 @@ function vizInit() {
   vizCanvas = el.stageViz;
   vizCtx = vizCanvas.getContext("2d");
   if (!vizCtx) return;
-  vizDemo = new URLSearchParams(location.search).get("viz") === "demo";
 
-  for (let i = 0; i < VIZ_BARS; i += 1) {
-    vizLevels[i] = VIZ_IDLE;
-    vizBodies[i] = 1 - (i / (VIZ_BARS - 1)) * 0.6; // 低频那几根本来就更高
-  }
+  for (let i = 0; i < VIZ_BARS; i += 1) vizLevels[i] = VIZ_IDLE;
 
   if (window.ResizeObserver) {
     vizRo = new ResizeObserver(() => vizResize());
     vizRo.observe(vizCanvas);
   }
   window.addEventListener("resize", vizResize);
-  // 音乐开始 / 暂停 / 放完 / 出错时重新判断：播放时 60fps 跑起来，停歌就停在静态低柱
+  // 音乐开始 / 暂停 / 放完 / 出错时重新判断：播放时用真实频谱，停歌就回待机波
   if (bgmAudio) {
     ["playing", "pause", "ended", "error"].forEach((ev) => bgmAudio.addEventListener(ev, vizSync));
   }
@@ -1539,4 +1777,5 @@ window.MyCorner = {
   save: saveState,
   render: renderCount,
   corner: cornerSwitch,
+  viz: { analyze: vizAnalyzeTrack, preload: vizPreloadTrack, cache: vizCache },
 };
