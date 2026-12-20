@@ -989,6 +989,7 @@ const BGM_LIST = [
   "assets/audio/bgm/08-friends-wine.mp3",
 ];
 const BGM_VOLUME = 0.45; // 只作默认值参考：真正的音量在设置的「音乐」滑条里（state.bgm）
+const BGM_ERR_MSG = "音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在";
 
 // 这一首一响，页面就进「派对模式」：跑道上那群一直 Q 弹拉大（不管有没有人摸），
 // 右下角那只只换形态不蹦。一直持续到这首放完（或关掉音乐）。
@@ -997,6 +998,8 @@ const BGM_PARTY = "assets/audio/bgm/08-friends-wine.mp3";
 let bgmAudio = null;
 let bgmOn = false;
 let bgmIdx = -1;
+let bgmPlayToken = 0; // 播放代际计数，切歌/开关时自增
+let bgmFailStreak = 0; // 连续失败次数（上限 8）
 
 // 只有「真的听到这首歌」才算：选中了但还没出声、被自动播放策略拦下、缓冲卡住、暂停了，都不算
 function bgmAudible() {
@@ -1037,22 +1040,37 @@ function bgmPickIndex() {
   return (bgmIdx + 1) % BGM_LIST.length;
 }
 
+function bgmSetUi(on) {
+  if (!el.bgmBtn) return;
+  el.bgmBtn.classList.toggle("is-on", on);
+  el.bgmBtn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+// 切歌或暂停导致的 AbortError 忽略
+function bgmIsAbort(err) {
+  return !!(err && err.name === "AbortError");
+}
+
+function bgmFail() {
+  bgmOn = false;
+  syncParty();
+  bgmSetUi(false);
+  toast(BGM_ERR_MSG);
+}
+
 function bgmPlayNext(firstTime) {
   if (!bgmAudio) return;
+  const token = ++bgmPlayToken;
   bgmIdx = bgmPickIndex();
   bgmAudio.src = BGM_LIST[bgmIdx];
   syncParty(); // 轮到「干杯之歌」就进派对模式，换别的就退出
   if (!bgmOn) return;
   const p = bgmAudio.play();
   if (p && p.catch) {
-    p.catch(() => {
-      if (firstTime) {
-        bgmOn = false;
-        syncParty();
-        el.bgmBtn.classList.remove("is-on");
-        el.bgmBtn.setAttribute("aria-pressed", "false");
-        toast("音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在");
-      }
+    p.catch((err) => {
+      if (token !== bgmPlayToken) return; // 已有新操作，跳过
+      if (bgmIsAbort(err)) return;
+      if (firstTime) bgmFail();
     });
   }
 }
@@ -1067,41 +1085,50 @@ function bindBgm() {
   ["playing", "pause", "ended", "error", "waiting", "stalled", "seeked", "timeupdate"].forEach((ev) => {
     bgmAudio.addEventListener(ev, syncParty);
   });
+  bgmAudio.addEventListener("playing", () => {
+    bgmFailStreak = 0;
+  });
   bgmAudio.addEventListener("ended", () => {
     if (bgmOn) bgmPlayNext(false); // 放完一首自动接下一首
   });
   bgmAudio.addEventListener("error", () => {
-    if (bgmOn) bgmPlayNext(false);
+    if (!bgmOn) return;
+    bgmFailStreak += 1;
+    if (bgmFailStreak >= BGM_LIST.length) {
+      bgmPlayToken += 1; // 吊销旧的 play
+      bgmFail();
+      return;
+    }
+    bgmPlayNext(false); // 切下一首
   });
 
   el.bgmBtn.addEventListener("click", async () => {
     if (bgmOn) {
+      bgmPlayToken += 1; // 吊销旧的 play
       bgmAudio.pause();
       bgmOn = false;
       syncParty(); // 关掉音乐，派对模式一起停
-      el.bgmBtn.classList.remove("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "false");
+      bgmSetUi(false);
       return;
     }
     // 第一次点才真正去拉文件（preload=none，不占首屏流量）
     bgmOn = true;
+    bgmFailStreak = 0;
     if (!bgmAudio.src) {
       bgmIdx = bgmPickIndex();
       bgmAudio.src = BGM_LIST[bgmIdx];
     }
     syncParty();
     // 先亮起来再等 play()，别让按钮看起来没反应（3MB 要拉一会儿）
-    el.bgmBtn.classList.add("is-on");
-    el.bgmBtn.setAttribute("aria-pressed", "true");
+    bgmSetUi(true);
+    const token = ++bgmPlayToken;
 
     try {
       await bgmAudio.play();
     } catch (err) {
-      bgmOn = false;
-      syncParty();
-      el.bgmBtn.classList.remove("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "false");
-      toast("音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在");
+      if (token !== bgmPlayToken) return; // 已有新操作，跳过
+      if (bgmIsAbort(err)) return;
+      bgmFail();
     }
   });
 
@@ -1109,8 +1136,8 @@ function bindBgm() {
   if (el.bgmNext) {
     el.bgmNext.addEventListener("click", () => {
       bgmOn = true;
-      el.bgmBtn.classList.add("is-on");
-      el.bgmBtn.setAttribute("aria-pressed", "true");
+      bgmFailStreak = 0;
+      bgmSetUi(true);
       bgmPlayNext(true);
       toast("换一首");
     });
