@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JiuGui Land · 点一下就开跑</title>
+<meta name="description" content="一个点按钮她就会从左边跑到右边的互动小站。" />
+<meta name="theme-color" content="#fff7f9" />
+
+<!-- 分享卡片（把 url 换成你部署后的地址） -->
+<meta property="og:type" content="website" />
+<meta property="og:title" content="JiuGui Land" />
+<meta property="og:description" content="点一下按钮，她就蹦出来。" />
+<meta property="og:image" content="assets/img/character.png" />
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='88'%3E%F0%9F%92%97%3C/text%3E%3C/svg%3E" />
+<!-- 深浅色：在样式表加载之前就把主题定下来，刷新时不会先闪一下白。
+     第一次来是浅色（和以前一样），拉过拉绳之后记住你的选择。 -->
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("mycorner.theme"); } catch (e) {}
+    var dark = saved === "dark";
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m && dark) m.setAttribute("content", "#140e17");
+  })();
+</script>
+<link rel="stylesheet" href="assets/css/style.css" />
+<!-- 她在 <template> 里，模板内容平时不加载；先预取（15KB），第一次点就不用等 -->
+<link rel="preload" as="image" href="assets/img/character.png" />
+</head>
+
+<body>
+<!-- 背景装饰 -->
+<div class="bg-dots" aria-hidden="true"></div>
+<div class="bg-blob bg-blob--a" aria-hidden="true"></div>
+<div class="bg-blob bg-blob--b" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="#top">
+    <span class="brand__mark" aria-hidden="true">✿</span>
+    <span class="brand__name" data-site-name>JiuGui Land</span>
+  </a>
+  <nav class="topbar__nav">
+    <button class="ghost-btn" type="button" id="btnSettings">设置</button>
+    <button class="ghost-btn" type="button" id="btnCreate">create</button>
+  </nav>
+</header>
+
+<!-- 右上角垂下来的拉绳：往下拉一下（或者点一下）换深浅色 -->
+<button
+  class="cord"
+  type="button"
+  id="themeCord"
+  role="switch"
+  aria-checked="false"
+  aria-label="深色模式"
+  title="拉一下换成深色"
+>
+  <span class="cord__cap" aria-hidden="true"></span>
+  <span class="cord__rope" aria-hidden="true"></span>
+  <span class="cord__knob" aria-hidden="true">
+    <span class="cord__icon"></span>
+  </span>
+</button>
+
+<main id="top">
+  <!-- ===================== 主视觉 ===================== -->
+  <section class="hero">
+    <p class="eyebrow">someone is hiding behind the desk</p>
+    <h1 class="title">
+      <span class="title__thin">JiuGui</span> <span class="title__bold">Land</span>
+    </h1>
+    <!-- 舞台：横栏是 CSS 画的，角色沿着它在整屏宽度里横穿 -->
+    <div class="stage" id="stage">
+      <div class="runway" id="runway">
+        <!-- 每次点击按这个模板克隆一只出来，可以同时跑好多只 -->
+        <template id="runnerTpl">
+          <div class="runner">
+            <div class="bob">
+              <img
+                src="assets/img/character.png"
+                alt=""
+                width="276" height="234"
+                draggable="false"
+                decoding="async"
+              />
+            </div>
+            <!-- 摸头时出现的手套（序列图逐帧播） -->
+            <div class="glove" aria-hidden="true"><span class="glove__arm"><span class="glove__hand"></span></span></div>
+          </div>
+        </template>
+      </div>
+
+      <div class="stage__probe" id="stageProbe" aria-hidden="true"></div>
+
+      <!-- 节奏条：一排跟着背景音乐上下跳的柱子，站在横栏上沿（JS 里生成 40 根 <i>） -->
+      <div class="stage__viz" id="stageViz" aria-hidden="true"></div>
+
+      <div class="shelf" aria-hidden="true"></div>
+
+      <div class="burst" id="burst" aria-hidden="true"></div>
+
+      <p class="stage__hint" id="stageHint">点一下她就跑出来，跑的时候可以摸头</p>
+    </div>
+
+    <div class="cta-row">
+      <button class="cta" type="button" id="popBtn">
+        <img class="cta__spark" src="assets/img/achievement.png" alt="" width="24" height="24" />
+        干杯
+      </button>
+      <button class="cta cta--guest" type="button" id="guestBtn">
+        <span class="cta__badge" id="guestBadge" aria-hidden="true">＋</span>
+        <span id="guestLabel">特邀嘉宾</span>
+      </button>
+      <input type="file" id="guestFile" accept="image/*" hidden />
+    </div>
+    <p class="hint">每点一下出来一只，出发方向左右交替；连点几下能同时跑出来一群，出来的路上点她一下还能摸头。<br />
+      「特邀嘉宾」可以上传自己的图，之后点它就用你的角色跑一趟（功能和她完全一样）。</p>
+  </section>
+</main>
+
+<footer class="footer">
+  <p class="footer__notice">
+    此作品为《酒鬼女神的酒诡》二创，不可用于商用，更不可倒卖资源，请各位支持正版，支持 Alliance Arts
+  </p>
+</footer>
+
+<!-- ===================== 右下角小动画 ===================== -->
+<!-- 一套 24 帧（corner-c07.png）：站着 → 伸长 → 趴平 → 弹回来。
+     原 GIF 是 1280×720、纯白底、角色只占中间一小块，所以先离线把帧抠掉白底、
+     裁到固定窗口、缩成 384×345 再拼成一行，这里用 background-position 逐帧播放，
+     白底不会露出来。
+     现在是单层：她整个人站在桌沿上，没有「头发垂到桌沿后面」的部分，
+     所以旧的 --front（只露身体那一层）已经不用了，元素留着不动 JS。 -->
+<!-- 右下角：完整图 + 摸头的手套。手套单独一层，压在桌沿和她上面。 -->
+<div class="corner-gif corner-gif--back" id="cornerGif" aria-hidden="true"></div>
+<div class="corner-gif corner-gif--front" id="cornerGifFront" aria-hidden="true"></div>
+<div class="corner-glove" id="cornerGlove" aria-hidden="true"><span class="glove__arm"><span class="glove__hand"></span></span></div>
+
+<!-- 屏幕最底下的桌沿：铺满整宽、压在小动画前面，她就像扒着桌边趴着。
+     被摸头的时候这一层完全不参与缩放，所以边框永远不动。 -->
+<div class="desk-edge" aria-hidden="true"></div>
+
+<!-- 左下角：背景音乐 + 换嘉宾，两个小按钮贴在桌沿上方 -->
+<div class="dock">
+  <button class="dock__btn" type="button" id="bgmBtn" aria-pressed="false" title="背景音乐">
+    <img src="assets/img/recorder.png" alt="" width="26" height="26" />
+    <span class="dock__txt">音乐</span>
+  </button>
+  <button class="dock__btn" type="button" id="bgmNext" title="换一首背景音乐">
+    <span class="dock__ico" aria-hidden="true">↻</span>
+    <span class="dock__txt">换歌</span>
+  </button>
+  <button class="dock__btn is-hidden" type="button" id="guestReset" title="换一张图当嘉宾">
+    <span class="dock__ico" aria-hidden="true">↻</span>
+    <span class="dock__txt">换嘉宾</span>
+  </button>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- ===================== 设置弹窗 ===================== -->
+<dialog class="sheet" id="settingsDialog">
+  <form method="dialog">
+    <h2 class="sheet__title">设置</h2>
+
+    <label class="row">
+      <span class="row__text">
+        <strong>声音</strong>
+        <small>总开关：关掉后下面三种一起静音</small>
+      </span>
+      <input type="checkbox" class="switch" id="optSound" checked />
+    </label>
+
+    <label class="row">
+      <span class="row__text">
+        <strong>粒子特效</strong>
+        <small>每次点击迸出的星星与爱心</small>
+      </span>
+      <input type="checkbox" class="switch" id="optParticles" checked />
+    </label>
+
+    <label class="row">
+      <span class="row__text">
+        <strong>节奏动画</strong>
+        <small>横栏上那排跟着背景音乐跳的柱子</small>
+      </span>
+      <input type="checkbox" class="switch" id="optViz" checked />
+    </label>
+
+    <!-- 三路音量：语音（右下角那只）/ 音乐（背景音乐）/ 音效（其它） -->
+    <div class="vols">
+      <p class="vols__title">音量</p>
+
+      <label class="vol">
+        <span class="vol__name">语音</span>
+        <input class="range" type="range" id="volVoice" min="0" max="100" step="5" value="100" aria-label="语音音量" />
+        <span class="vol__num" id="volVoiceNum">100%</span>
+      </label>
+
+      <label class="vol">
+        <span class="vol__name">音乐</span>
+        <input class="range" type="range" id="volBgm" min="0" max="100" step="5" value="45" aria-label="背景音乐音量" />
+        <span class="vol__num" id="volBgmNum">45%</span>
+      </label>
+
+      <label class="vol">
+        <span class="vol__name">音效</span>
+        <input class="range" type="range" id="volFx" min="0" max="100" step="5" value="100" aria-label="音效音量" />
+        <span class="vol__num" id="volFxNum">100%</span>
+      </label>
+    </div>
+
+    <div class="sheet__actions">
+      <button class="danger-btn" type="button" id="btnReset">清零计数</button>
+      <button class="solid-btn" type="submit">完成</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="assets/js/main.js" defer></script>
+</body>
+</html>
