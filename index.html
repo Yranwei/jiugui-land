@@ -44,7 +44,8 @@
   </a>
   <nav class="topbar__nav">
     <button class="ghost-btn" type="button" id="btnSettings">设置</button>
-    <button class="ghost-btn" type="button" id="btnCreate">create</button>
+    <button class="ghost-btn" type="button" id="btnNotice">公告</button>
+    <button class="ghost-btn" type="button" id="btnCreate" title="下载这一站的源码包">下载</button>
   </nav>
 </header>
 
@@ -114,6 +115,21 @@
         <span class="cta__badge" id="guestBadge" aria-hidden="true">＋</span>
         <span id="guestLabel">特邀嘉宾</span>
       </button>
+      <div class="auto-wrap">
+        <button class="cta cta--auto" type="button" id="autoBtn" aria-expanded="false" aria-haspopup="true">
+          <span class="cta__badge" aria-hidden="true">◎</span>
+          <span id="autoLabel">Auto</span>
+        </button>
+        <div class="auto-menu" id="autoMenu">
+          <button class="auto-menu__item" type="button" data-auto="pop">干杯</button>
+          <button class="auto-menu__item" type="button" data-auto="guest">特邀</button>
+          <button class="auto-menu__item" type="button" data-auto="mix">混合</button>
+          <label class="auto-menu__speed" id="autoSpeedWrap">
+            <span class="auto-menu__speed-head">速度 <b id="autoSpeedTxt">适中</b></span>
+            <input class="range" type="range" id="autoSpeed" min="1" max="10" step="1" value="7" aria-label="自动召唤速度" />
+          </label>
+        </div>
+      </div>
       <input type="file" id="guestFile" accept="image/*" hidden />
     </div>
     <p class="hint">每点一下出来一只，出发方向左右交替；连点几下能同时跑出来一群，出来的路上点她一下还能摸头。<br />
@@ -126,6 +142,14 @@
     此作品为《酒鬼女神的酒诡》二创，不可用于商用，更不可倒卖资源，请各位支持正版，支持 Alliance Arts
   </p>
 </footer>
+
+<!-- ===================== 下雪（只在放 christmas.mp3 时出现） ===================== -->
+<div class="snowfall" id="snowfall" aria-hidden="true"></div>
+
+<!-- ===================== 打响指过场（开/切换事件时先来一下） =====================
+     全屏压一层模糊，中间弹出一只手打响指，响完再把事件真正放出来。 -->
+<div class="snap-veil" id="snapVeil" aria-hidden="true"></div>
+<div class="snap-hand" id="snapHand" aria-hidden="true"></div>
 
 <!-- ===================== 右下角小动画 ===================== -->
 <!-- 一套 24 帧（corner-c07.png）：站着 → 伸长 → 趴平 → 弹回来。
@@ -143,10 +167,20 @@
      被摸头的时候这一层完全不参与缩放，所以边框永远不动。 -->
 <div class="desk-edge" aria-hidden="true"></div>
 
-<!-- 左下角：背景音乐 + 换嘉宾，两个小按钮贴在桌沿上方 -->
+<!-- 左下角：事件 + 背景音乐 + 换歌；嘉宾就位后再多出「换嘉宾 / 换音效」两个小按钮 -->
 <div class="dock">
+  <div class="dock-event">
+    <button class="dock__btn" type="button" id="eventBtn" aria-expanded="false" aria-haspopup="true" title="限时事件">
+      <span class="dock__ico" aria-hidden="true">✦</span>
+      <span class="dock__txt">事件</span>
+    </button>
+    <div class="event-menu" id="eventMenu">
+      <button class="event-menu__item" type="button" data-event="xmas">圣诞</button>
+      <button class="event-menu__item" type="button" data-event="wine">朋友的酒</button>
+    </div>
+  </div>
   <button class="dock__btn" type="button" id="bgmBtn" aria-pressed="false" title="背景音乐">
-    <img src="assets/img/recorder.png" alt="" width="26" height="26" />
+    <img class="dock__ico" src="assets/img/recorder.png" alt="" width="16" height="16" />
     <span class="dock__txt">音乐</span>
   </button>
   <button class="dock__btn" type="button" id="bgmNext" title="换一首背景音乐">
@@ -157,11 +191,16 @@
     <span class="dock__ico" aria-hidden="true">↻</span>
     <span class="dock__txt">换嘉宾</span>
   </button>
+  <button class="dock__btn is-hidden" type="button" id="guestSound" title="给嘉宾换一个出场音效">
+    <span class="dock__ico" aria-hidden="true">♪</span>
+    <span class="dock__txt" id="guestSoundTxt">换音效</span>
+  </button>
 </div>
+<input type="file" id="guestAudioFile" accept="audio/*" hidden />
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- ===================== 设置弹窗 ===================== -->
-<dialog class="sheet" id="settingsDialog">
+<dialog class="sheet sheet--settings" id="settingsDialog">
   <form method="dialog">
     <h2 class="sheet__title">设置</h2>
 
@@ -190,7 +229,7 @@
     </label>
 
     <!-- 三路音量：语音（右下角那只）/ 音乐（背景音乐）/ 音效（其它） -->
-    <div class="vols">
+    <div class="vols vols--sound">
       <p class="vols__title">音量</p>
 
       <label class="vol">
@@ -212,9 +251,40 @@
       </label>
     </div>
 
+    <!-- 角色大小：跑道上那只小恶魔 / 你自己上传的特邀嘉宾，各调各的 -->
+    <div class="vols vols--size">
+      <p class="vols__title">角色大小</p>
+
+      <label class="vol">
+        <span class="vol__name">小恶魔</span>
+        <input class="range" type="range" id="sizeChar" min="50" max="160" step="5" value="100" aria-label="小恶魔大小" />
+        <span class="vol__num" id="sizeCharNum">100%</span>
+      </label>
+
+      <label class="vol">
+        <span class="vol__name">特邀嘉宾</span>
+        <input class="range" type="range" id="sizeGuest" min="50" max="160" step="5" value="100" aria-label="特邀嘉宾大小" />
+        <span class="vol__num" id="sizeGuestNum">100%</span>
+      </label>
+    </div>
+
     <div class="sheet__actions">
       <button class="danger-btn" type="button" id="btnReset">清零计数</button>
+      <button class="ghost-btn sheet__full" type="button" id="btnFullscreen">全屏</button>
       <button class="solid-btn" type="submit">完成</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 公告：内容直接读根目录的 notice.txt，改那个文件就行，不用碰代码 -->
+<dialog class="sheet sheet--notice" id="noticeDialog">
+  <form method="dialog">
+    <h2 class="sheet__title">公告</h2>
+    <div class="notice" id="noticeBody">
+      <p class="notice__hint">加载中…</p>
+    </div>
+    <div class="sheet__actions">
+      <button class="solid-btn" type="submit">知道了</button>
     </div>
   </form>
 </dialog>

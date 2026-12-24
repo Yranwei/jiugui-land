@@ -116,7 +116,8 @@ a:hover {
   gap: 16px;
   max-width: 1120px;
   margin: 0 auto;
-  /* 右边多留一条，给挂在右上角的拉绳让位，别压住 Credits 按钮 */
+  /* 右边多留一条，给挂在右上角的拉绳让位，别压住 Credits 按钮；
+     左边留出左上角那颗太阳/月亮的位置 */
   padding: 22px 62px 22px 24px;
 }
 
@@ -599,12 +600,10 @@ main {
   transform-origin: 50% 100%;
   transform: scaleY(var(--v, 0.12));
   /* 单一色相、只靠上下渐隐拉开层次，不用四段撞色 */
-  background: linear-gradient(
-    to top,
-    rgba(201, 112, 152, 0.28) 0%,
-    rgba(214, 122, 162, 0.62) 46%,
-    rgba(233, 148, 186, 0.86) 100%
-  );
+  background: linear-gradient(to top,
+      rgba(201, 112, 152, 0.28) 0%,
+      rgba(214, 122, 162, 0.62) 46%,
+      rgba(233, 148, 186, 0.86) 100%);
   opacity: 0.58;
   will-change: transform;
 }
@@ -853,19 +852,23 @@ main {
   image-rendering: pixelated;
 }
 
-/* 主按钮右边那只「特邀嘉宾」：浅色版，同一套手感 */
-/* 特邀嘉宾：跟主按钮同一个色，只是小一号、窄一点，一眼看出是同一套按钮 */
-.cta--guest {
-  font-size: 15px;
-  padding: 15px 26px;
+/* 主按钮右边那只「特邀嘉宾」 */
+/* 特邀嘉宾 / Auto：跟主按钮一模一样的大小和颜色，只靠前面的小图标区分 */
+.cta--guest,
+.cta--auto {
+  width: 178px;
+  padding: 15px 0;
+  font-size: 17px;
   color: #fff;
   background: linear-gradient(180deg, var(--plum) 0%, var(--plum-deep) 100%);
-  box-shadow: 0 6px 0 #3a2340, 0 14px 26px rgba(77, 48, 85, 0.28);
+  box-shadow: 0 6px 0 #3a2340, 0 14px 26px rgba(77, 48, 85, 0.32);
 }
 
 .cta--guest:active,
-.cta--guest.is-pressed {
-  box-shadow: 0 2px 0 #3a2340, 0 6px 14px rgba(77, 48, 85, 0.24);
+.cta--guest.is-pressed,
+.cta--auto:active,
+.cta--auto.is-pressed {
+  box-shadow: 0 2px 0 #3a2340, 0 6px 14px rgba(77, 48, 85, 0.28);
 }
 
 .cta__badge {
@@ -879,6 +882,97 @@ main {
   color: #8ef0b8;
 }
 
+/* 「Auto」：自动召唤。外框跟另外两个完全一致，只多一个小菜单 */
+.auto-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 开着自动的时候：底色不变，只把前面那个小圆点点亮 */
+.cta--auto.is-on .cta__badge {
+  color: #8ef0b8;
+}
+
+/* 点开的那个小菜单：往上弹，免得压到页脚 */
+.auto-menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  gap: 6px;
+  min-width: 132px;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 18px 38px rgba(80, 44, 86, 0.24), 0 0 0 1px rgba(122, 79, 130, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-50%) translateY(6px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+}
+
+.auto-menu.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.auto-menu__item {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  color: #5a3c62;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: transparent;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.auto-menu__item:hover {
+  background: rgba(122, 79, 130, 0.1);
+}
+
+.auto-menu__item.is-active {
+  color: #fff;
+  background: linear-gradient(180deg, #a76fbe 0%, #7d4898 100%);
+}
+
+/* Auto 面板底部的速度滑条：左边慢、右边快 */
+.auto-menu__speed {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid rgba(122, 79, 130, 0.16);
+  cursor: default;
+}
+
+.auto-menu__speed-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7a4f82;
+}
+
+.auto-menu__speed-head b {
+  font-size: 12.5px;
+  color: #b0547f;
+}
+
+.auto-menu__speed .range {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
 /* ---------- 左下角那排小按钮（背景音乐 / 换嘉宾） ---------- */
 .dock {
   position: fixed;
@@ -887,7 +981,7 @@ main {
   z-index: 7;
   display: flex;
   flex-wrap: wrap;
-  /* 窄屏上「音乐 / 换歌 / 换嘉宾」三个按钮放不下就换行，不顶出屏幕 */
+  /* 窄屏上「音乐 / 换歌 / 换嘉宾 / 换音效」放不下就换行，不顶出屏幕 */
   max-width: calc(100vw - 24px);
   gap: 8px;
   align-items: center;
@@ -929,6 +1023,13 @@ main {
   line-height: 1;
 }
 
+/* 音乐那一格是张图，尺寸跟其它两个的字符图标对齐，按钮才不会比旁边的大一圈 */
+img.dock__ico {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
 /* 音乐开着的时候亮一点，图标轻轻晃一下 */
 .dock__btn.is-on {
   background: linear-gradient(180deg, #fff 0%, #ffe1ec 100%);
@@ -962,6 +1063,61 @@ main {
 
 .dock__btn.is-hidden {
   display: none;
+}
+
+/* 「事件」：单独一曲 + 单独特效，从 dock 里往上弹一个小列表 */
+.dock-event {
+  position: relative;
+  display: inline-flex;
+}
+
+.event-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  display: grid;
+  gap: 6px;
+  min-width: 128px;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 18px 38px rgba(80, 44, 86, 0.24), 0 0 0 1px rgba(122, 79, 130, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+}
+
+.event-menu.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.event-menu__item {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  color: #5a3c62;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: transparent;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.event-menu__item:hover {
+  background: rgba(122, 79, 130, 0.1);
+}
+
+.event-menu__item.is-active {
+  color: #fff;
+  background: linear-gradient(180deg, #a76fbe 0%, #7d4898 100%);
 }
 
 /* 一句小小的提示条 */
@@ -1276,6 +1432,13 @@ kbd {
   padding: 24px 24px 20px;
 }
 
+/* 设置项变多了（音量 + 角色大小），矮屏就在框里滚，别把「完成」顶出屏幕 */
+.sheet--settings form {
+  max-height: min(86vh, 760px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .sheet__title {
   margin: 0 0 14px;
   font-size: 19px;
@@ -1362,6 +1525,11 @@ kbd {
   font-size: 13px;
   font-weight: 800;
   color: var(--ink);
+}
+
+/* 「小恶魔 / 特邀嘉宾」比「语音」长，第一列放宽，免得名字换行 */
+.vols--size .vol {
+  grid-template-columns: 66px 1fr 48px;
 }
 
 .vol {
@@ -1466,10 +1634,50 @@ html[data-theme="dark"] .range.is-zero::-moz-range-thumb {
   background: #2b1e33;
 }
 
+/* 公告弹层：notice.txt 的原文原样排版（保留换行），太长就在框里滚 */
+.sheet--notice {
+  width: min(92vw, 460px);
+}
+
+.notice {
+  max-height: min(56vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--line) 24%, transparent);
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.85;
+}
+
+.notice__text {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.notice__hint {
+  margin: 0;
+  text-align: center;
+  opacity: 0.7;
+}
+
 .sheet__actions {
   display: flex;
   gap: 10px;
   margin-top: 20px;
+}
+
+/* 设置里那颗「全屏」跟旁边两个实心按钮一样高、一样宽 */
+.sheet__actions .ghost-btn {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: #fff;
+  backdrop-filter: none;
 }
 
 .solid-btn,
@@ -1505,10 +1713,11 @@ html[data-theme="dark"] .range.is-zero::-moz-range-thumb {
 }
 
 /* ---------- 右下角小动画（平时是那套小恶魔 A/B，被摸换 C） ---------- */
-/* A/B/C 各是「一行 21 帧」的序列图（第 21 格复制第 1 帧，循环处不闪），
-   background-size: 2100% + steps(20) + 830ms 一圈；
-   只有听到「干杯之歌」时才变身成 corner-c07.png（24 帧 / 2400% / steps(23) / 990ms），
-   见后面 body.is-party 那几条。 */
+/* A/B/C 各是「一行 21 帧」的序列图（第 21 格复制第 1 帧，循环处不闪）。
+   平时**不循环**：定在第一帧（睁着眼），隔几秒才眨一次——眨眼时由 JS 临时加上
+   .is-blinking，一次性跑完整圈就停回去。
+   摸头 / 被挤压（.is-squish / .is-settle）时照旧一直播，
+   听到「干杯之歌」时变身成 corner-c07.png（24 帧 / 2400% / steps(23) / 990ms），见后面 body.is-party 那几条。 */
 .corner-gif {
   position: fixed;
   right: max(8px, env(safe-area-inset-right));
@@ -1519,12 +1728,17 @@ html[data-theme="dark"] .range.is-zero::-moz-range-thumb {
   background-size: 2100% 100%;
   background-position: 0 0;
   pointer-events: none;
-  animation: cornerPlay 830ms steps(20) infinite;
+  animation: none;
   /* 被摸的时候她 Q 弹一下：从底边缩放。这里刻意不用带回弹的
      cubic-bezier——过冲会让身体层的遮罩边界顶到桌沿上面，露出一条缝。 */
   transform-origin: 50% 100%;
   transform: scale(1, 1);
   transition: transform 300ms cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+/* 眨一下眼：只跑一轮，跑完停在最后一格（= 第 1 帧，所以取下这个类不会跳） */
+.corner-gif.is-blinking {
+  animation: cornerPlay 830ms steps(20) 1 both;
 }
 
 @keyframes cornerPlay {
@@ -1567,6 +1781,29 @@ html[data-theme="dark"] .range.is-zero::-moz-range-thumb {
       #000 calc(100% - var(--ledge) - 4px) 100%);
 }
 
+/* ---------- 圣诞：给她头上扣一顶圣诞帽 ---------- */
+/* 帽子是从插画里抠下来的透明 PNG，挂在完整那一层的 ::after 上，
+   于是她 Q 弹 / 被摸缩放时帽子跟着同一个 transform 走，不用再单独同步一次。
+   定位全部按帧比例（352×365）算：帽子的白绒边下沿落在她额头上方，
+   球甩在右后方，帽尖朝左后方—和原插画里的戴法一致。
+   只在 body.is-snow（下雪 / 圣诞事件在放）时出现。 */
+body.is-snow .corner-gif--back::after {
+  content: "";
+  position: absolute;
+  left: 35%;
+  bottom: 63%;
+  width: 50%;
+  aspect-ratio: 139 / 138;
+  background: url("../img/xmas-cap.png") 50% 100% / contain no-repeat;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+/* 变身后她换了形态、盒子也放大了，帽子按原来那套比例会浮在头顶外面，直接收起来 */
+body.is-party .corner-gif--back::after {
+  display: none;
+}
+
 /* 被摸的时候她跟着手一起「呼吸」：不再是「按一下、弹回来」的死跳，
    而是和手套同一个 720ms 节拍、同一条缓动曲线走一整轮——
    手落（30%）她开始被压，手压到底（46%）她最扁，手抬起（58%）她跟着回弹。
@@ -1584,6 +1821,7 @@ html[data-theme="dark"] .range.is-zero::-moz-range-thumb {
     cornerPlay 830ms steps(20) infinite,
     cornerSettle 320ms cubic-bezier(0.22, 0.9, 0.3, 1) both;
 }
+
 @keyframes cornerPet {
   0% {
     transform: translateX(0) rotate(0deg) scale(1, 1);
@@ -1679,6 +1917,7 @@ body.is-party .corner-gif.is-settle {
    首尾都用「已经变形」的姿态（1.26 / 1.16），不回到 1:1，
    这样一圈接一圈之间没有「落回原位」的那一刻，看起来是一直在弹、不停顿。 */
 @keyframes partyBounce {
+
   0%,
   100% {
     transform: scale(1.26, 1.16);
@@ -1699,6 +1938,7 @@ body.is-party .corner-gif.is-settle {
 
 /* 系统开了「减少动态效果」就不跟着蹦了，逐帧动画照播 */
 @media (prefers-reduced-motion: reduce) {
+
   body.is-party .runner .bob,
   body.is-party .corner-gif,
   body.is-party .corner-gif.is-squish,
@@ -1721,15 +1961,14 @@ body.is-party .corner-gif.is-settle {
   height: var(--ledge);
   pointer-events: none;
   background: linear-gradient(180deg,
-      #a06a92 0%,
-      #96588a 18%,
-      #844a7b 55%,
-      #6b3a61 84%,
+      #b07aa0 0%,
+      #96588a 16%,
+      #844a7b 52%,
+      #6b3a61 82%,
       #39162a 100%);
   box-shadow:
-    inset 0 3px 0 #39162a,
-    inset 0 5px 0 rgba(255, 255, 255, 0.26),
-    0 -10px 22px rgba(57, 22, 42, 0.18);
+    inset 0 3px 0 rgba(255, 255, 255, 0.34),
+    inset 0 10px 14px rgba(57, 22, 42, 0.35);
 }
 
 /* ---------- 摸头手势：一只戴着灰紫手套的手伸过来摸她 ---------- */
@@ -2005,20 +2244,20 @@ html[data-theme="dark"] .shelf {
 
 html[data-theme="dark"] .desk-edge {
   background: linear-gradient(180deg,
-      #6b4762 0%,
-      #5a3a54 18%,
-      #452747 55%,
-      #2f1a33 84%,
-      #170c1b 100%);
+      #7a5474 0%,
+      #62405e 16%,
+      #4a2c4b 52%,
+      #341c38 82%,
+      #1b0e1f 100%);
   box-shadow:
-    inset 0 3px 0 #170c1b,
-    inset 0 5px 0 rgba(255, 255, 255, 0.18),
-    0 -10px 22px rgba(0, 0, 0, 0.4);
+    inset 0 3px 0 rgba(255, 255, 255, 0.22),
+    inset 0 10px 14px rgba(0, 0, 0, 0.5);
 }
 
-/* 主按钮：夜里颜色压深一点，白字才看得清；底部那道厚边也跟着变暗 */
+/* 主按钮：夜里颜色压深一点，白字才看得清（色值也是变量，跟着一起渐变） */
 html[data-theme="dark"] .cta,
-html[data-theme="dark"] .cta--guest {
+html[data-theme="dark"] .cta--guest,
+html[data-theme="dark"] .cta--auto {
   background: linear-gradient(180deg, #a06ecb 0%, #6d4592 100%);
   box-shadow: 0 6px 0 #241338, 0 14px 26px rgba(0, 0, 0, 0.5);
 }
@@ -2031,6 +2270,43 @@ html[data-theme="dark"] .cta.is-pressed {
 html[data-theme="dark"] .cta--guest:active,
 html[data-theme="dark"] .cta--guest.is-pressed {
   box-shadow: 0 2px 0 #241338, 0 6px 14px rgba(0, 0, 0, 0.42);
+}
+
+/* Auto 的小菜单（深色） */
+html[data-theme="dark"] .auto-menu {
+  background: rgba(42, 28, 48, 0.98);
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="dark"] .auto-menu__item {
+  color: #e6d3ec;
+}
+
+html[data-theme="dark"] .auto-menu__item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .auto-menu__item.is-active {
+  color: #fff;
+  background: linear-gradient(180deg, #9a63b4 0%, #6d3f88 100%);
+}
+
+html[data-theme="dark"] .event-menu {
+  background: rgba(42, 28, 48, 0.98);
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="dark"] .event-menu__item {
+  color: #e6d3ec;
+}
+
+html[data-theme="dark"] .event-menu__item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .event-menu__item.is-active {
+  color: #fff;
+  background: linear-gradient(180deg, #9a63b4 0%, #6d3f88 100%);
 }
 
 /* 左下角那排小按钮 */
@@ -2101,4 +2377,158 @@ html[data-theme="dark"] .toast {
 html[data-theme="dark"] .glove__hand,
 html[data-theme="dark"] .corner-glove .glove__hand {
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+}
+
+/* ===================== 下雪（放 christmas.mp3 时才下） =====================
+   一层铺满全屏的容器，里面是 JS 生成的小雪点；不开歌的时候整层透明、动画暂停，
+   不占 CPU。z-index 压在所有内容之上，但 pointer-events: none，不影响任何点击。 */
+.snowfall {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+body.is-snow .snowfall {
+  opacity: 1;
+}
+
+.snow {
+  position: absolute;
+  top: -8vh;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #f2f5ff 38%, rgba(178, 189, 224, 0.98) 100%);
+  box-shadow: 0 0 3px rgba(140, 152, 200, 0.6);
+  will-change: transform;
+  animation-name: snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-play-state: paused;
+}
+
+/* 夜里背景够深，雪点直接给白的加发光 */
+html[data-theme="dark"] .snow {
+  background: radial-gradient(circle, #ffffff 0%, rgba(255, 255, 255, 0.95) 60%, rgba(255, 255, 255, 0.25) 100%);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.6);
+}
+
+body.is-snow .snow {
+  animation-play-state: running;
+}
+
+@keyframes snow-fall {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+
+  50% {
+    transform: translate3d(var(--drift, 20px), 55vh, 0);
+  }
+
+  100% {
+    transform: translate3d(calc(var(--drift, 20px) * -0.6), 112vh, 0);
+  }
+}
+
+/* 系统开了「减少动态效果」就别下了 */
+@media (prefers-reduced-motion: reduce) {
+  body.is-snow .snowfall {
+    display: none;
+  }
+}
+
+
+
+
+
+/* ===================== 圣诞曲在放时，跑道上的她换圣诞装 =====================
+   sd.png 是一张 2×2 的四宫格，已经离线切成「一行 4 帧」的 runner-xmas.png
+   （每帧 552×468，和 276×234 同比例，不会拉变形）。
+   0.15s 一格 → 一轮 600ms，正好和雪一起热闹。
+   img 藏起来，用 ::after 画背景帧；镜像交给 --flip，跟原来一致。 */
+body.is-snow .runner--xmas .bob img {
+  opacity: 0;
+}
+
+/* 圣诞装直接用现成的四帧 GIF 播：交给图片解码器自己循环，
+   不参与逐帧重排/重采样，跑到多快、屏幕多宽都不会抽帧。
+   比例比常服大 20%：整个画框一起放大（background-clip 会裁掉框外的图，
+   所以不能只放大背景），底边不动，只往上长。 */
+body.is-snow .runner--xmas .bob::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: 0;
+  left: -10%;
+  right: -10%;
+  background-image: url("../img/runner-xmas.gif");
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-position: 50% 100%;
+  transform: scaleX(var(--flip, 1));
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+/* ===================== 打响指过场 =====================
+   开事件 / 换事件的时候：整屏压一层毛玻璃，中间弹出一只手打响指，
+   响完才真正放歌。两层都 pointer-events: none，不挡任何点击。 */
+.snap-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  background: rgba(26, 12, 30, 0.26);
+  -webkit-backdrop-filter: blur(7px) saturate(0.85);
+  backdrop-filter: blur(7px) saturate(0.85);
+  transition: opacity 200ms ease;
+}
+
+body.is-snap .snap-veil {
+  opacity: 1;
+}
+
+/* 消失的时候整只手糊掉再散开，背景同时回清晰 */
+.snap-hand {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 61;
+  height: min(46vh, 330px);
+  width: calc(min(46vh, 330px) * 275 / 300);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -44%) scale(0.94);
+  transition: opacity 260ms ease, transform 260ms ease, filter 260ms ease;
+  filter: blur(10px) drop-shadow(0 16px 28px rgba(38, 12, 44, 0));
+  /* 15 格动作 + 1 格收尾（复制第 1 格）拼成横条，用 steps 逐格播。
+     以前用的是 APNG，它只播一轮就停；重复触发时浏览器会把「已经播完」的那份留在缓存里，
+     于是每次都直接给最后一帧。换成序列图后动画由 CSS 控制，重挂一次就是干净的第一格。 */
+  background: url("../img/snap-hand-strip.png") 0 0 / 1600% 100% no-repeat;
+}
+
+/* 触发时挂上：跑满 15 格（600ms）停在收尾格，正好等于第 1 格 */
+.snap-hand.is-play {
+  animation: snapHandPlay 600ms steps(15) 1 both;
+}
+
+@keyframes snapHandPlay {
+  from {
+    background-position: 0% 0;
+  }
+
+  to {
+    background-position: 100% 0;
+  }
+}
+
+body.is-snap .snap-hand {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  filter: blur(0) drop-shadow(0 16px 28px rgba(38, 12, 44, 0.42));
 }

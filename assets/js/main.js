@@ -76,6 +76,10 @@ const defaultState = {
   voice: 1,
   bgm: 0.45,
   fx: 1,
+  autoSpeed: 7, // Auto 速度档位：1 最慢 … 10 最快
+  // 跑道角色的大小倍数：小恶魔 / 特邀嘉宾各一套，1 就是原来的随机档位
+  charScale: 1,
+  guestScale: 1,
 };
 
 let state = loadState();
@@ -111,7 +115,14 @@ const el = {
   burst: $("#burst"),
   popBtn: $("#popBtn"),
   settingsDialog: $("#settingsDialog"),
+  btnNotice: $("#btnNotice"),
+  noticeDialog: $("#noticeDialog"),
+  noticeBody: $("#noticeBody"),
   btnCreate: $("#btnCreate"),
+  btnFullscreen: $("#btnFullscreen"),
+  autoSpeed: $("#autoSpeed"),
+  autoSpeedTxt: $("#autoSpeedTxt"),
+  autoSpeedWrap: $("#autoSpeedWrap"),
   optSound: $("#optSound"),
   optParticles: $("#optParticles"),
   optViz: $("#optViz"),
@@ -123,19 +134,33 @@ const el = {
   guestLabel: $("#guestLabel"),
   guestBadge: $("#guestBadge"),
   guestFile: $("#guestFile"),
+  autoBtn: $("#autoBtn"),
+  autoLabel: $("#autoLabel"),
+  autoMenu: $("#autoMenu"),
   guestReset: $("#guestReset"),
+  guestSound: $("#guestSound"),
+  guestSoundTxt: $("#guestSoundTxt"),
+  guestAudioFile: $("#guestAudioFile"),
   bgmBtn: $("#bgmBtn"),
   bgmNext: $("#bgmNext"),
+  eventBtn: $("#eventBtn"),
+  eventMenu: $("#eventMenu"),
+  snapHand: $("#snapHand"),
   toast: $("#toast"),
+  snowfall: $("#snowfall"),
   themeCord: $("#themeCord"),
   themeMeta: document.querySelector('meta[name="theme-color"]'),
-  vols: $(".vols"),
+  vols: $(".vols--sound"), // 只管音量那一块：总开关关掉时它变淡
   volVoice: $("#volVoice"),
   volVoiceNum: $("#volVoiceNum"),
   volBgm: $("#volBgm"),
   volBgmNum: $("#volBgmNum"),
   volFx: $("#volFx"),
   volFxNum: $("#volFxNum"),
+  sizeChar: $("#sizeChar"),
+  sizeCharNum: $("#sizeCharNum"),
+  sizeGuest: $("#sizeGuest"),
+  sizeGuestNum: $("#sizeGuestNum"),
 };
 
 // 三路音量都夹在 0–1，坏数据不至于把声音拉爆
@@ -152,6 +177,9 @@ const SOUND_SRC = {
   common: "assets/audio/common.mp3",
   special: "assets/audio/special.mp3",
   guest: "assets/audio/guest.mp3",
+  // 事件面板：拉开菜单时一声，选定事件后再随机抽一句「好」
+  open: "assets/audio/xuanze.mp3",
+  pick: ["assets/audio/hao1.mp3", "assets/audio/hao2.mp3", "assets/audio/hao3.mp3", "assets/audio/hao4.mp3"],
 };
 
 // 普通款：每次点击都复制一份自己播，可以叠着响，互不打断
@@ -162,6 +190,9 @@ commonProto.preload = "auto";
 const guestProto = new Audio(SOUND_SRC.guest);
 guestProto.preload = "auto";
 
+// 嘉宾出场音效：用户自己换过就用上传的那段（blob url）
+let guestSoundSrc = null;
+
 // 炫彩款：只有一份，出场时把正在响的全部掐掉
 const specialAudio = new Audio(SOUND_SRC.special);
 specialAudio.preload = "auto";
@@ -170,6 +201,16 @@ const liveCommon = new Set();
 let specialPlaying = false; // 炫彩音效正在响：这期间其他声音一律不打扰
 let specialToken = 0;
 let partyOn = false; // 派对模式（正在放「干杯之歌」）：其他声音全部让路，只留 BGM
+
+// 事件面板的两句提示音：拉菜单 + 选定后随机一句。
+// 先各建一个 preload 元素，点下去时只是克隆播放，不用等第一次下载。
+const openProto = new Audio(SOUND_SRC.open);
+openProto.preload = "auto";
+const pickProtos = SOUND_SRC.pick.map((src) => {
+  const a = new Audio(src);
+  a.preload = "auto";
+  return a;
+});
 
 function stopAllSound() {
   liveCommon.forEach((a) => {
@@ -214,9 +255,9 @@ function playSound(kind = "common") {
     // 炫彩播放期间，普通音效一律静音，等它放完再恢复
     if (specialPlaying) return;
 
-    // 特邀嘉宾：走自己的 guest.mp3
+    // 特邀嘉宾：走自己的 guest.mp3；换过音效就放用户上传的那段
     if (kind === "guest") {
-      const g = guestProto.cloneNode();
+      const g = guestSoundSrc ? new Audio(guestSoundSrc) : guestProto.cloneNode();
       g.volume = clamp01(state.fx);
       liveCommon.add(g);
       const doneGuest = () => liveCommon.delete(g);
@@ -242,6 +283,40 @@ function playSound(kind = "common") {
   }
 }
 
+/* 界面提示音（拉菜单 / 选定事件）：跟普通音效一样的规矩——
+   关了声音就不响，派对模式只留 BGM，音量走「音效」那一路。 */
+function playUiSound(proto) {
+  if (!state.sound || !proto) return;
+  if (partyOn) return;
+  try {
+    const a = proto.cloneNode();
+    a.volume = clamp01(state.fx);
+    liveCommon.add(a);
+    const done = () => liveCommon.delete(a);
+    a.addEventListener("ended", done, { once: true });
+    a.addEventListener("error", done, { once: true });
+    const p = a.play();
+    if (p && p.catch) p.catch(done);
+  } catch {
+    /* 静默失败，不影响主流程 */
+  }
+}
+
+/* 拉开选择面板的那一句：5 秒冷却，反复开关菜单不会叠着响。 */
+const OPEN_COOLDOWN = 5000;
+let openReadyAt = 0;
+
+function playOpenSound() {
+  const now = Date.now();
+  if (now < openReadyAt) return;
+  openReadyAt = now + OPEN_COOLDOWN;
+  playUiSound(openProto);
+}
+
+function playPickSound() {
+  playUiSound(pickProtos[Math.floor(Math.random() * pickProtos.length)]);
+}
+
 /* 三路音量一次推到所有正在响的声音上：
    语音 → 右下角摸摸语音（ps1–3）
    音乐 → 背景音乐
@@ -254,13 +329,16 @@ function applyVolumes() {
   commonProto.volume = fx;
   guestProto.volume = fx;
   specialAudio.volume = fx;
-  cordAudio.volume = fx;
+  cordAudios.forEach((a) => {
+    a.volume = fx;
+  });
   liveCommon.forEach((a) => {
     a.volume = fx;
   });
 
   psAudio.volume = voice;
 
+  if (snapAudio) snapAudio.volume = fx;
   if (bgmAudio) bgmAudio.volume = bgm;
 }
 
@@ -270,6 +348,16 @@ const PS_COOLDOWN = 3000; // 这一条播完之后，隔这么久才许下一条
 
 const psAudio = new Audio();
 psAudio.preload = "auto";
+// 三句语音也一起预加载：psAudio 要等播的时候才填 src，所以先各建一个 preload 元素
+// 把文件拉进缓存，播放时换 src 就直接命中，不会卡在第一次下载
+const psPreload = PS_LIST.map((src) => {
+  const a = new Audio(src);
+  a.preload = "auto";
+  try {
+    a.load();
+  } catch {}
+  return a;
+});
 let psIdx = -1;
 let psBusy = false; // 正在播：不许打断，也不许叠第二条
 let psReadyAt = 0; // 这个时间点之前不触发
@@ -554,6 +642,7 @@ let dryStreak = 0; // 连续多少只没抽到炫彩
 // 每只随机大小，小的显轻快、大的显笨重；上限接近 1 就是 --imgw 的原始尺寸
 const K_MIN = 0.32; // 下限再压一档：偶尔会跑出明显更迷你的一只
 const K_MAX = 0.76;
+// 具体倍数由「设置 → 角色大小」乘上去（state.charScale / state.guestScale）
 
 /* opts.src：用别的图（特邀嘉宾）代替 character.png
    opts.quiet：不抽炫彩、不说话（留给特殊场合用） */
@@ -575,17 +664,28 @@ function spawnRun(opts = {}) {
     }
   }
 
-  // 上传的图多半是整张照片，再缩一点，不然会比小恶魔大一圈
-  const k = (K_MIN + Math.random() * (K_MAX - K_MIN)) * (opts.src ? 0.78 : 1);
-  node.style.setProperty("--k", k.toFixed(3));
+  // 大小 = 这一只的随机档位 × 设置里对应的倍数（小恶魔和嘉宾各调各的）
+  const base = K_MIN + Math.random() * (K_MAX - K_MIN);
+  const mul = opts.src ? sizeScale(state.guestScale) : sizeScale(state.charScale);
+  node.dataset.kbase = base.toFixed(3); // 留着基数，设置里调大小时好在原地重算
+  node.style.setProperty("--k", (base * mul).toFixed(3));
 
   // 小概率抽到炫彩款；连续没出太多次就保底直接给一只
-  const pityHit = dryStreak >= CONFIG.rainbowPity;
-  if (pityHit || Math.random() < CONFIG.rainbowChance) {
+  // opts.noRainbow：自动召唤一律普通款，也不动保底计数
+  // 圣诞曲在放（下雪中）也一样不给异色，保底进度原地不动
+  const snowing = document.body.classList.contains("is-snow");
+  if (opts.noRainbow || snowing) {
+    node.classList.remove("runner--rainbow");
+  } else if (dryStreak >= CONFIG.rainbowPity || Math.random() < CONFIG.rainbowChance) {
     node.classList.add("runner--rainbow");
     dryStreak = 0;
   } else {
     dryStreak += 1;
+  }
+
+  // 圣诞曲正在放：跑道上的她换成圣诞装（嘉宾不换）
+  if (!opts.src && snowing) {
+    node.classList.add("runner--xmas");
   }
 
   const side = fromSide;
@@ -632,7 +732,7 @@ function spawnRun(opts = {}) {
     return node;
   }
 
-  const off = offScreenX(k);
+  const off = offScreenX(base * mul);
   const speed = RUN_SPEED * (0.72 + Math.random() * 0.62); // 快的先冲，慢的在后，免得挤成一坨
   const dur = Math.min(RUN_MAX, Math.max(RUN_MIN, (off * 2) / speed));
   const delay = Math.random() * 320;
@@ -676,21 +776,24 @@ function bumpNumber() {}
 /* ---------------- 核心：戳一下 → 跑一趟 ---------------- */
 let idleTimer = null;
 
-function pop() {
-  state.count += 1;
+function pop(opts) {
+  const silent = !!(opts && opts.silent); // 自动召唤：不计数、不播音效
+
+  if (!silent) {
+    state.count += 1;
+    bumpNumber();
+    el.popBtn.classList.add("is-pressed");
+    setTimeout(() => el.popBtn.classList.remove("is-pressed"), 110);
+  }
+
   const n = state.count;
-  const isMilestone = n % CONFIG.goalStep === 0;
+  const isMilestone = !silent && n % CONFIG.goalStep === 0;
 
-  bumpNumber();
-
-  el.popBtn.classList.add("is-pressed");
-  setTimeout(() => el.popBtn.classList.remove("is-pressed"), 110);
-
-  const runner = spawnRun();
+  const runner = spawnRun({ noRainbow: silent });
   const isRainbow = !!runner && runner.classList.contains("runner--rainbow");
 
   // 普通款放 common.mp3，抽到炫彩才放 special.mp3
-  playSound(isRainbow ? "special" : "common");
+  if (!silent) playSound(isRainbow ? "special" : "common");
 
   if (isRainbow) {
     // 抽到炫彩款：说它自己的台词，再撒一把星星
@@ -706,10 +809,11 @@ function pop() {
     speakOn(runner, line.replace("{n}", n.toLocaleString("zh-CN")));
   }
 
-  el.stageHint.textContent = CONFIG.hintText;
-
-  renderCount();
-  saveState();
+  if (!silent) {
+    el.stageHint.textContent = CONFIG.hintText;
+    renderCount();
+    saveState();
+  }
   resetIdle();
 }
 
@@ -722,14 +826,36 @@ function resetIdle() {
 }
 
 /* ---------------- 设置 ---------------- */
+/* 滑条的填充、数字、aria 一次刷好；区间按 input 自己的 min/max 算，
+   这样 0–100 的音量和 50–160 的角色大小都能共用（填充不会错位） */
 function paintVol(input, num, percent) {
   if (!input) return;
-  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  const min = Number(input.min) || 0;
+  const max = Number(input.max) || 100;
+  const p = Math.max(min, Math.min(max, Math.round(percent)));
+  const fill = max > min ? ((p - min) / (max - min)) * 100 : 0;
   input.value = p;
-  input.style.setProperty("--fill", p + "%");
+  input.style.setProperty("--fill", fill.toFixed(2) + "%");
   input.setAttribute("aria-valuetext", p + "%");
   if (num) num.textContent = p === 0 ? "静音" : p + "%";
   input.classList.toggle("is-zero", p === 0);
+}
+
+/* 角色大小倍数的安全值：0.5–1.6，坏数据就退回 1 */
+function sizeScale(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.min(1.6, Math.max(0.5, n));
+}
+
+/* 改设置时，跑道上正在跑的也立刻跟着变大变小 */
+function applyRunnerScale() {
+  document.querySelectorAll(".runner").forEach((n) => {
+    const base = Number(n.dataset.kbase);
+    if (!base) return;
+    const mul = n.classList.contains("runner--guest") ? sizeScale(state.guestScale) : sizeScale(state.charScale);
+    n.style.setProperty("--k", (base * mul).toFixed(3));
+  });
 }
 
 function bindSettings() {
@@ -791,6 +917,22 @@ function bindSettings() {
     }
   });
 
+  // 角色大小：小恶魔 / 特邀嘉宾各一条
+  [
+    { key: "charScale", input: el.sizeChar, num: el.sizeCharNum },
+    { key: "guestScale", input: el.sizeGuest, num: el.sizeGuestNum },
+  ].forEach(({ key, input, num }) => {
+    if (!input) return;
+    paintVol(input, num, sizeScale(state[key]) * 100);
+    input.addEventListener("input", () => {
+      const percent = Number(input.value);
+      paintVol(input, num, percent);
+      state[key] = percent / 100;
+      saveState();
+      applyRunnerScale();
+    });
+  });
+
   el.btnReset.addEventListener("click", () => {
     if (!window.confirm(`确定要把 ${state.count.toLocaleString("zh-CN")} 次的记录清零吗？`)) return;
     state.count = 0;
@@ -801,6 +943,8 @@ function bindSettings() {
 
   $("#btnSettings").addEventListener("click", () => el.settingsDialog.showModal());
   bindCreate();
+  bindNotice();
+  bindFullscreen();
 }
 
 /* ---------------- 功能卡片（页面里已经拿掉，留着方便以后做回来） ---------------- */
@@ -866,6 +1010,36 @@ function cornerSwitch(preferred) {
   cornerTimer = setTimeout(() => cornerSwitch(), CORNER_LOOP * (3 + Math.floor(Math.random() * 4)));
 }
 
+/* ---------------- 眨眼：平时定在第一帧，隔几秒才眨一下 ---------------- */
+// 正常模式那两张（A/B）都是 21 帧的眨眼循环，一直循环等于一直在眨眼。
+// 现在改成「静帧 + 偶尔眨一眼」：JS 到点给两层加上 .is-blinking，
+// 一次性跑完整圈（830ms）再摘掉，视觉上就是眨了一次眼睛。
+const BLINK_MIN = 4000; // 最短隔 4 秒
+const BLINK_MAX = 11000; // 最长隔 11 秒
+let blinkTimer = 0;
+
+function scheduleBlink() {
+  if (blinkTimer) return;
+  blinkTimer = setTimeout(cornerBlink, BLINK_MIN + Math.random() * (BLINK_MAX - BLINK_MIN));
+}
+
+function cornerBlink() {
+  blinkTimer = 0;
+  // 派对变身（C07）或正在被摸时都由各自的无限动画接管，这时候不插手
+  if (partyOn || cornerShowingPet || cornerPressed) {
+    scheduleBlink();
+    return;
+  }
+  const layers = [el.cornerGif, el.cornerFront].filter(Boolean);
+  layers.forEach((node) => node.classList.remove("is-blinking"));
+  void el.cornerGif.offsetWidth; // 强制重排，保证每次都是从头播
+  layers.forEach((node) => node.classList.add("is-blinking"));
+  setTimeout(() => {
+    layers.forEach((node) => node.classList.remove("is-blinking"));
+  }, CORNER_LOOP + 40);
+  scheduleBlink();
+}
+
 // 切到「被摸」的状态：换成 C 那套托腮姿态
 function cornerShowPet() {
   if (cornerShowingPet) return;
@@ -921,6 +1095,7 @@ function startCorner() {
 
 
   cornerSwitch(firstIdx);
+  scheduleBlink(); // 平时定在第一帧，隔几秒才眨一次
 }
 
 /* ---------------- 摸右下角那一只 ---------------- */
@@ -1014,6 +1189,7 @@ function markGuestReady() {
   if (el.guestBadge) el.guestBadge.textContent = "✓";
   if (el.guestBtn) el.guestBtn.classList.add("is-ready");
   if (el.guestReset) el.guestReset.classList.remove("is-hidden");
+  if (el.guestSound) el.guestSound.classList.remove("is-hidden");
 }
 
 function loadGuestFile(file) {
@@ -1037,21 +1213,47 @@ function loadGuestFile(file) {
   probeImg.src = url;
 }
 
-function spawnGuest() {
-  if (!guestSrc) {
-    el.guestFile.click();
+// 换音效：读一段用户选的音频，之后嘉宾出场就放它（默认还是 guest.mp3）
+function loadGuestSound(file) {
+  if (!file) return;
+  if (!file.type || file.type.indexOf("audio/") !== 0) {
+    toast("要选一个音频文件哦");
     return;
   }
-  const node = spawnRun({ src: guestSrc });
+  const url = URL.createObjectURL(file);
+  const probe = new Audio();
+  probe.preload = "metadata";
+  probe.onloadedmetadata = () => {
+    if (guestSoundSrc && guestSoundSrc.indexOf("blob:") === 0) URL.revokeObjectURL(guestSoundSrc);
+    guestSoundSrc = url;
+    if (el.guestSoundTxt) el.guestSoundTxt.textContent = "音效已换";
+    toast("嘉宾音效换好了");
+  };
+  probe.onerror = () => {
+    URL.revokeObjectURL(url);
+    toast("这段音频读不出来，换一个试试");
+  };
+  probe.src = url;
+}
+
+function spawnGuest(opts) {
+  const silent = !!(opts && opts.silent); // 自动召唤：不出声、不弹提示
+  if (!guestSrc) {
+    if (silent) return false;
+    el.guestFile.click();
+    return false;
+  }
+  const node = spawnRun({ src: guestSrc, noRainbow: silent });
   if (!node) {
-    toast("屏幕上已经挤满啦，等一下再点");
-    return;
+    if (!silent) toast("屏幕上已经挤满啦，等一下再点");
+    return false;
   }
   const isRainbow = node.classList.contains("runner--rainbow");
-  playSound(isRainbow ? "special" : "guest");
+  if (!silent) playSound(isRainbow ? "special" : "guest");
   if (isRainbow) burst(14, 0.9);
   speakOn(node, isRainbow ? "闪耀登场！" : "嘉宾来啦～");
   resetIdle();
+  return true;
 }
 
 function bindGuest() {
@@ -1068,14 +1270,160 @@ function bindGuest() {
   if (el.guestReset) {
     el.guestReset.addEventListener("click", () => el.guestFile.click());
   }
+
+  // 换音效：嘉宾就位后出现的第二个小按钮，选一段音频当作嘉宾的出场声
+  if (el.guestSound && el.guestAudioFile) {
+    el.guestSound.addEventListener("click", () => el.guestAudioFile.click());
+    el.guestAudioFile.addEventListener("change", () => {
+      const file = el.guestAudioFile.files && el.guestAudioFile.files[0];
+      loadGuestSound(file);
+      el.guestAudioFile.value = "";
+    });
+  }
 }
 
-/* ---------------- 背景音乐（左下角的录音机）：八首随机轮播 ---------------- */
+/* ---------------- Auto：自动召唤 ---------------- */
+// 三种模式：只自动召唤她自己 / 只自动召唤嘉宾 / 两者交替。
+// 自动召唤一律静音（silent: true），不计数、不播音效，避免安安静静挂着页面时突然出声。
+const AUTO_LABEL = { pop: "Auto·干杯", guest: "Auto·特邀", mix: "Auto·混合" };
+
+// 速度档位 1–10 换算成两次召唤之间的间隔：1 档 4.4 秒一只，10 档 0.8 秒一只
+function autoGapFromSpeed(v) {
+  const s = Math.min(10, Math.max(1, Math.round(Number(v) || 7)));
+  return Math.round(4800 - s * 400);
+}
+
+function autoSpeedLabel(v) {
+  const s = Math.min(10, Math.max(1, Math.round(Number(v) || 7)));
+  if (s <= 3) return "慢";
+  if (s <= 7) return "适中";
+  return "快";
+}
+
+function paintAutoSpeed() {
+  const s = Math.min(10, Math.max(1, Math.round(Number(state.autoSpeed) || 7)));
+  if (el.autoSpeed) {
+    el.autoSpeed.value = String(s);
+    // 粉色填充要按滑块自己的 min/max 折算，别写死 50%，否则条和圆球会错位
+    const min = Number(el.autoSpeed.min) || 1;
+    const max = Number(el.autoSpeed.max) || 10;
+    const pct = max > min ? ((s - min) / (max - min)) * 100 : 0;
+    el.autoSpeed.style.setProperty("--fill", pct.toFixed(2) + "%");
+    el.autoSpeed.setAttribute("aria-valuetext", autoSpeedLabel(s));
+  }
+  if (el.autoSpeedTxt) el.autoSpeedTxt.textContent = autoSpeedLabel(s);
+}
+
+let autoMode = ""; // "" | "pop" | "guest" | "mix"
+let autoTimer = 0;
+
+function autoTick() {
+  if (!autoMode) return;
+  // 混合：每一只都五五开随机，不按顺序轮
+  const kind = autoMode === "mix" ? (Math.random() < 0.5 ? "pop" : "guest") : autoMode;
+  if (kind === "guest") {
+    // 混合模式里还没上传嘉宾时，就退回召唤她自己，不至于空转
+    const ok = spawnGuest({ silent: true });
+    if (!ok) pop({ silent: true });
+  } else {
+    pop({ silent: true });
+  }
+}
+
+function paintAutoMenu() {
+  if (!el.autoMenu) return;
+  el.autoMenu.querySelectorAll("[data-auto]").forEach((item) => {
+    const mode = item.dataset.auto;
+    item.classList.toggle("is-active", mode !== "off" && mode === autoMode);
+  });
+}
+
+function setAutoMode(mode) {
+  // 只选「自动召唤嘉宾」但还没上传嘉宾：提示一下，不进入自动
+  if (mode === "guest" && !guestSrc) {
+    toast("先上传一张嘉宾图，再用自动召唤嘉宾");
+    return;
+  }
+  autoMode = mode;
+  clearInterval(autoTimer);
+  autoTimer = 0;
+  if (mode) {
+    autoTimer = setInterval(autoTick, autoGapFromSpeed(state.autoSpeed));
+    toast(AUTO_LABEL[mode] + " 开着了，再点一次能关掉");
+  } else {
+    toast("自动召唤关掉了");
+  }
+
+  if (el.autoLabel) el.autoLabel.textContent = mode ? AUTO_LABEL[mode] : "Auto";
+  if (el.autoBtn) el.autoBtn.classList.toggle("is-on", !!mode);
+  paintAutoMenu();
+}
+
+function closeAutoMenu() {
+  if (!el.autoMenu) return;
+  el.autoMenu.classList.remove("is-open");
+  if (el.autoBtn) el.autoBtn.setAttribute("aria-expanded", "false");
+}
+
+function bindAuto() {
+  if (!el.autoBtn || !el.autoMenu) return;
+
+  el.autoBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = el.autoMenu.classList.toggle("is-open");
+    el.autoBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    paintAutoMenu();
+  });
+
+  el.autoMenu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-auto]");
+    if (!item) return;
+    e.stopPropagation();
+    const mode = item.dataset.auto;
+    if (mode === "off") {
+      setAutoMode("");
+    } else if (mode === autoMode) {
+      setAutoMode(""); // 再点一次当前模式 = 关掉
+    } else {
+      setAutoMode(mode);
+    }
+    closeAutoMenu();
+  });
+
+  document.addEventListener("click", closeAutoMenu);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAutoMenu();
+  });
+
+  // 速度滑条：拖的时候菜单别关，自动正在跑就立刻按新间隔重排
+  if (el.autoSpeedWrap) {
+    const keepOpen = (e) => e.stopPropagation();
+    el.autoSpeedWrap.addEventListener("click", keepOpen);
+    el.autoSpeedWrap.addEventListener("pointerdown", keepOpen);
+  }
+  if (el.autoSpeed) {
+    el.autoSpeed.addEventListener("input", () => {
+      state.autoSpeed = Number(el.autoSpeed.value) || 7;
+      saveState();
+      paintAutoSpeed();
+      if (autoMode) {
+        clearInterval(autoTimer);
+        autoTimer = setInterval(autoTick, autoGapFromSpeed(state.autoSpeed));
+      }
+    });
+  }
+  paintAutoSpeed();
+
+  paintAutoMenu();
+}
+
+/* ---------------- 背景音乐（左下角的录音机）：九首随机轮播 ---------------- */
 // 原曲是 48kHz / 24bit / 双声道的大 wav（20–40MB 一首）。
 // 前七首仓库里放的是裁过的版本：每首 75 秒、混成单声道、22.05kHz，再编成 96kbps 的 mp3，
 // 一首 0.88MB 左右（原来的 wav 一首 3MB，七首要 22MB，首屏会明显拖慢）。
 // 第八首 Friends' Wine 是完整版原曲（约 3 分钟），所以它明显大一些——只在轮到它时才下载。
-// 播放顺序是正序 01 → 08 → 01，播完自动接下一首。
+// 第九首是圣诞曲 christmas.mp3，轮到它就整页飘雪。
+// 播放顺序是正序 01 → 07 → 01，播完自动接下一首。
 // 想换成完整版：把下面的路径改成你自己的文件即可（wav / mp3 / m4a 都认）。
 const BGM_LIST = [
   "assets/audio/bgm/01-welcome-shot.mp3",
@@ -1085,7 +1433,6 @@ const BGM_LIST = [
   "assets/audio/bgm/05-grace.mp3",
   "assets/audio/bgm/06-omen.mp3",
   "assets/audio/bgm/07-damnation.mp3",
-  "assets/audio/bgm/08-friends-wine.mp3",
 ];
 const BGM_VOLUME = 0.45; // 只作默认值参考：真正的音量在设置的「音乐」滑条里（state.bgm）
 const BGM_ERR_MSG = "音乐没加载出来，看看 assets/audio/bgm/ 里的文件还在不在";
@@ -1094,16 +1441,33 @@ const BGM_ERR_MSG = "音乐没加载出来，看看 assets/audio/bgm/ 里的文�
 // 右下角那只只换形态不蹦。一直持续到这首放完（或关掉音乐）。
 const BGM_PARTY = "assets/audio/bgm/08-friends-wine.mp3";
 
+// 这一首一响就整页飘雪，放到别的歌雪就停
+const BGM_SNOW = "assets/audio/bgm/09-christmas.mp3";
+
+// 「事件」：不在日常轮播里，单独点才放（循环到手动关掉），各带一套特效
+const BGM_EVENTS = [
+  { id: "xmas", name: "圣诞", track: BGM_SNOW, tip: "圣诞夜：整页飘雪，跑道上的她换圣诞装" },
+  { id: "wine", name: "朋友的酒", track: BGM_PARTY, tip: "朋友的酒：全场派对模式" },
+];
+
 let bgmAudio = null;
 let bgmOn = false;
 let bgmIdx = -1;
+let bgmEventId = null; // 正在放的「事件」曲（圣诞 / 朋友的酒），不在日常轮播里
 let bgmPlayToken = 0; // 播放代际计数，切歌/开关时自增
 let bgmFailStreak = 0; // 连续失败次数（上限 8）
 
+// 当前到底在放哪一首：事件曲不在 BGM_LIST 里，所以统一看 audio 的地址
+function bgmTrack() {
+  if (!bgmAudio || !bgmAudio.src) return "";
+  const m = /assets\/audio\/bgm\/[^/?#]+/.exec(bgmAudio.src);
+  return m ? m[0] : "";
+}
+
 // 只有「真的听到这首歌」才算：选中了但还没出声、被自动播放策略拦下、缓冲卡住、暂停了，都不算
 function bgmAudible() {
-  if (!bgmAudio || !bgmOn || bgmIdx < 0) return false;
-  if (BGM_LIST[bgmIdx] !== BGM_PARTY) return false;
+  if (!bgmAudio || !bgmOn) return false;
+  if (bgmTrack() !== BGM_PARTY) return false;
   if (bgmAudio.paused || bgmAudio.ended) return false;
   if (bgmAudio.readyState < 2) return false; // 还在缓冲，没声
   return bgmAudio.currentTime > 0;
@@ -1133,10 +1497,70 @@ function syncParty() {
   }
 }
 
-// 正序：01 → 02 → … → 08 → 回到 01，播完就接下一首，不随机跳
+// 正序：01 → 02 → … → 09 → 回到 01，播完就接下一首，不随机跳
 function bgmPickIndex() {
   if (BGM_LIST.length <= 1) return 0;
   return (bgmIdx + 1) % BGM_LIST.length;
+}
+
+/* ---------------- 下雪：只在「圣诞曲」真的响着的时候下 ---------------- */
+let snowOn = false;
+let snowBuilt = false;
+
+function bgmSnowing() {
+  if (!bgmAudio || !bgmOn) return false;
+  if (bgmTrack() !== BGM_SNOW) return false;
+  if (bgmAudio.paused || bgmAudio.ended) return false;
+  if (bgmAudio.readyState < 2) return false; // 还在缓冲，先别下
+  return bgmAudio.currentTime > 0;
+}
+
+function syncSnow() {
+  const on = bgmSnowing();
+  if (on === snowOn) return;
+  snowOn = on;
+  document.body.classList.toggle("is-snow", on);
+  paintXmasRunners(on);
+  if (on) warmXmas();
+}
+
+// 圣诞曲一响就把四帧 GIF 拉进缓存，第一只跑出来才不会空一下
+let xmasWarmed = false;
+function warmXmas() {
+  if (xmasWarmed) return;
+  xmasWarmed = true;
+  const im = new Image();
+  im.src = "assets/img/runner-xmas.gif";
+}
+
+// 已经在跑的那几只也要跟着换 / 换回来（嘉宾不换；开工时连异色一起收掉）
+function paintXmasRunners(on) {
+  document.querySelectorAll(".runner").forEach((node) => {
+    if (node.classList.contains("runner--guest")) return;
+    if (on) node.classList.remove("runner--rainbow");
+    node.classList.toggle("runner--xmas", on);
+  });
+}
+
+// 雪点是提前生成好一直挂着的，靠 body.is-snow 控制显隐和动画停走
+function buildSnow() {
+  if (snowBuilt || !el.snowfall) return;
+  snowBuilt = true;
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < 110; i += 1) {
+    const s = document.createElement("i");
+    s.className = "snow";
+    const size = 2.2 + Math.random() * 2.6; // 小颗粒：2.2 ~ 4.8px
+    s.style.left = (Math.random() * 100).toFixed(2) + "%";
+    s.style.width = size.toFixed(1) + "px";
+    s.style.height = size.toFixed(1) + "px";
+    s.style.opacity = (0.55 + Math.random() * 0.4).toFixed(2);
+    s.style.setProperty("--drift", Math.round(Math.random() * 70 - 35) + "px");
+    s.style.animationDuration = (7 + Math.random() * 9).toFixed(2) + "s";
+    s.style.animationDelay = (-Math.random() * 16).toFixed(2) + "s"; // 负延迟：一开声就满屏
+    frag.appendChild(s);
+  }
+  el.snowfall.appendChild(frag);
 }
 
 function bgmSetUi(on) {
@@ -1153,6 +1577,7 @@ function bgmIsAbort(err) {
 function bgmFail() {
   bgmOn = false;
   syncParty();
+  syncSnow();
   bgmSetUi(false);
   toast(BGM_ERR_MSG);
 }
@@ -1161,8 +1586,12 @@ function bgmPlayNext(firstTime) {
   if (!bgmAudio) return;
   const token = ++bgmPlayToken;
   bgmIdx = bgmPickIndex();
+  bgmEventId = null; // 一换歌就退出事件，回到日常轮播
+  bgmAudio.loop = false;
   bgmAudio.src = BGM_LIST[bgmIdx];
+  paintEventUi();
   syncParty(); // 轮到「干杯之歌」就进派对模式，换别的就退出
+  syncSnow(); // 轮到圣诞曲就开始飘雪，换别的就停
   if (!bgmOn) return;
   const p = bgmAudio.play();
   if (p && p.catch) {
@@ -1174,15 +1603,211 @@ function bgmPlayNext(firstTime) {
   }
 }
 
+function playEvent(ev) {
+  if (!bgmAudio || !ev) return;
+  bgmIdx = -1; // 事件曲不在轮播列表里
+  bgmEventId = ev.id;
+  bgmOn = true;
+  bgmFailStreak = 0;
+  bgmAudio.loop = true; // 事件曲循环放到手动关掉，免得特效自己断
+  bgmAudio.src = ev.track;
+  bgmSetUi(true);
+  paintEventUi();
+  syncParty();
+  syncSnow();
+  const token = ++bgmPlayToken;
+  const p = bgmAudio.play();
+  if (p && p.catch) {
+    p.catch((err) => {
+      if (token !== bgmPlayToken) return;
+      if (bgmIsAbort(err)) return;
+      bgmEventId = null;
+      if (bgmAudio) bgmAudio.loop = false;
+      paintEventUi();
+      bgmFail();
+    });
+  }
+}
+
+function stopEvent() {
+  if (!bgmAudio) return;
+  bgmPlayToken += 1;
+  bgmAudio.pause();
+  bgmAudio.loop = false;
+  bgmEventId = null;
+  bgmOn = false;
+  bgmSetUi(false);
+  paintEventUi();
+  syncParty();
+  syncSnow();
+}
+
+function paintEventUi() {  if (el.eventMenu) {
+    el.eventMenu.querySelectorAll("[data-event]").forEach((item) => {
+      item.classList.toggle("is-active", item.dataset.event === bgmEventId);
+    });
+  }
+  if (el.eventBtn) el.eventBtn.classList.toggle("is-on", !!bgmEventId);
+}
+
+function closeEventMenu() {
+  if (!el.eventMenu) return;
+  el.eventMenu.classList.remove("is-open");
+  if (el.eventBtn) el.eventBtn.setAttribute("aria-expanded", "false");
+}
+
+/* ---------------- 打响指过场 ----------------
+   开事件 / 换事件之前先来一下：全屏毛玻璃 + 一只手打响指 + 一声响指，
+   响完才真正切歌。手套是「16 格横条」（15 帧动作 + 1 格收尾），
+   由 CSS 的 steps(15) 逐格播，每次触发重挂一次动画就从第 1 格开始。 */
+const SNAP_STRIP = "assets/img/snap-hand-strip.png";
+const SNAP_PLAY = 600; // 15 格 × 40ms：播完正好停在最后一格（收势那一下）
+const SNAP_HOLD = 0; // 动作一播完就走，不再原地定格（想留一下就把这里调大）
+const SNAP_LEN = SNAP_PLAY + SNAP_HOLD; // 到这里就开始撤幕
+const SNAP_CUE_AT = 300; // 手套播到第 9 帧（手弹开）的时刻
+const SNAP_CUE = 0.665; // 实测这一帧是整段「啪」的最响处（前 0.57s 全静音），跳到这里正好落在手弹开上
+const SNAP_LEAD = 20; // 声音比手套早 20ms 出发，抵掉播放器启动 + 输出的那一丁点延迟
+const SNAP_OUT = 240; // 淡出 / 散焦
+let snapBusy = false;
+let snapAudio = null;
+let snapStripPreload = null; // 序列图先解一遍，触发时不用等解码
+
+// 建 / 复用那个音效元素。页面一进来就建好并 load，第一次点的时候已经缓冲好了，
+// 这样才能一上来就把起点跳到「啪」那里。
+function ensureSnapAudio() {
+  if (!snapAudio) {
+    snapAudio = new Audio("assets/audio/snap.mp3");
+    snapAudio.preload = "auto";
+    snapAudio.volume = clamp01(state.fx);
+    try {
+      snapAudio.load();
+    } catch {}
+  }
+  return snapAudio;
+}
+
+function snapPlaySound() {
+  if (!state.sound) return;
+  const a = ensureSnapAudio();
+  a.volume = clamp01(state.fx);
+  // 跳过前面 0.57s 的静音，让「啪」正好落在手弹开那一下
+  if (a.readyState >= 2) {
+    try {
+      a.currentTime = SNAP_CUE;
+    } catch {}
+  }
+  const p = a.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
+function snapHandRestart() {
+  if (!el.snapHand) return;
+  const node = el.snapHand;
+  // 取下动画 → 强制回流 → 再挂上：CSS 动画就会从第 1 格重新跑。
+  // 这一步是同步的，不用等图、不用换地址，重复点多少次都是干净的第一帧。
+  node.classList.remove("is-play");
+  void node.offsetWidth;
+  node.classList.add("is-play");
+}
+
+// 预热：过一会儿再偷偷拉，别占首屏
+// 预热拆成两半：音效很小（51KB），事件一绑上就先拉，保证第一次点下来已经能 seek；
+// 手套序列图 234KB，晚两秒再偷偷取，别跟首屏抢带宽。
+function warmSnapAudio() {
+  const a = ensureSnapAudio();
+  if (a.readyState < 1) {
+    try {
+      a.load();
+    } catch {}
+  }
+}
+
+function warmSnapImage() {
+  // 就一张 PNG：提前下好并解码，第一次触发时不用等。
+  // 序列图不会像 APNG 那样「预热时先播完一轮」，所以可以放心预热。
+  if (!snapStripPreload) {
+    snapStripPreload = new Image();
+    snapStripPreload.src = SNAP_STRIP;
+  }
+}
+
+async function withSnap(fn) {
+  if (snapBusy) return;
+  if (reduceMotion) {
+    fn();
+    return;
+  }
+  const wait = (ms) => new Promise((r) => window.setTimeout(r, ms));
+  snapBusy = true;
+  // 幕布先落：点了就有反应，不等人
+  document.body.classList.add("is-snap");
+  snapHandRestart();
+  // 等两帧，确认手的第一帧真的画上去了才起表——这样「手弹开」和响指才对得上。
+  // 用 rAF 但不完全依赖它：页面在后台时 rAF 会停，那就用 120ms 的兜底，
+  // 否则 snapBusy 会一直卡着，之后点事件全都没反应。
+  await Promise.race([
+    new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+    wait(120),
+  ]);
+  window.setTimeout(snapPlaySound, SNAP_CUE_AT - SNAP_LEAD);
+  window.setTimeout(() => {
+    document.body.classList.remove("is-snap");
+    window.setTimeout(() => {
+      snapBusy = false;
+      fn();
+    }, SNAP_OUT);
+  }, SNAP_LEN);
+}
+
+function bindEvents() {
+  if (!el.eventBtn || !el.eventMenu) return;
+  el.eventBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = el.eventMenu.classList.toggle("is-open");
+    el.eventBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) playOpenSound(); // 拉开选择面板时响一声（3s 内只响一次）
+    paintEventUi();
+  });
+  el.eventMenu.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-event]");
+    if (!btn) return;
+    e.stopPropagation();
+    const ev = BGM_EVENTS.find((it) => it.id === btn.dataset.event);
+    if (!ev) return;
+    closeEventMenu();
+    if (bgmEventId === ev.id && bgmOn) {
+      stopEvent(); // 再点一次同一个 = 关掉
+      toast("事件结束");
+      return;
+    }
+    withSnap(() => {
+      playEvent(ev);
+      playPickSound(); // 选定之后随机一句「好」
+      toast(ev.tip);
+    });
+  });
+  document.addEventListener("click", closeEventMenu);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeEventMenu();
+  });
+  paintEventUi();
+  // 音效立刻预热（很小），手套图晚两秒再取
+  warmSnapAudio();
+  window.setTimeout(warmSnapImage, 2600);
+}
+
 function bindBgm() {
   if (!el.bgmBtn) return;
 
   bgmAudio = new Audio();
   bgmAudio.volume = clamp01(state.bgm);
   bgmAudio.preload = "none";
-  // 真的出声 / 停声 / 卡住，都要重新判断一次派对模式
+  // 真的出声 / 停声 / 卡住，都要重新判断一次派对模式和下雪
   ["playing", "pause", "ended", "error", "waiting", "stalled", "seeked", "timeupdate"].forEach((ev) => {
-    bgmAudio.addEventListener(ev, syncParty);
+    bgmAudio.addEventListener(ev, () => {
+      syncParty();
+      syncSnow();
+    });
   });
   bgmAudio.addEventListener("playing", () => {
     bgmFailStreak = 0;
@@ -1203,21 +1828,21 @@ function bindBgm() {
 
   el.bgmBtn.addEventListener("click", async () => {
     if (bgmOn) {
-      bgmPlayToken += 1; // 吊销旧的 play
-      bgmAudio.pause();
-      bgmOn = false;
-      syncParty(); // 关掉音乐，派对模式一起停
-      bgmSetUi(false);
+      stopEvent(); // 停音乐（事件曲也一起收掉，特效跟着停）
       return;
     }
     // 第一次点才真正去拉文件（preload=none，不占首屏流量）
     bgmOn = true;
     bgmFailStreak = 0;
+    bgmEventId = null; // 从日常音乐进来，先退出事件
+    bgmAudio.loop = false;
+    paintEventUi();
     if (!bgmAudio.src) {
       bgmIdx = bgmPickIndex();
       bgmAudio.src = BGM_LIST[bgmIdx];
     }
     syncParty();
+    syncSnow();
     // 先亮起来再等 play()，别让按钮看起来没反应（3MB 要拉一会儿）
     bgmSetUi(true);
     const token = ++bgmPlayToken;
@@ -1276,9 +1901,17 @@ function setTheme(mode, remember = true) {
 }
 
 /* 拉绳：点一下就「拽一下」——绳子往下一沉再弹回，只有上下、没有左右甩；
-   拽的同时换主题，并响一声开关的「嘎哒」（用的是 assets/audio/cord.mp3）。 */
-const cordAudio = new Audio("assets/audio/cord.mp3");
-cordAudio.preload = "auto";
+   拽的同时换主题，并响一声开关的「嘎哒」（用的是 assets/audio/cord.mp3）。
+   这段音效原来前面有 0.118 秒空白、后面 0.7 秒是静音，现在已裁成 0.2 秒的干货，
+   点下去立刻响；两个实例轮着用，谁也不 pause 掉谁，连点也不会吞声。 */
+const cordAudios = [
+  new Audio("assets/audio/cord.mp3?v=2"),
+  new Audio("assets/audio/cord.mp3?v=2"),
+];
+cordAudios.forEach((a) => {
+  a.preload = "auto";
+});
+let cordTurn = 0;
 
 /* 拉灯那一下：直接放这一小段音频，连点也每次都从头响；
    音量跟「音效」滑条走，总开关关掉就不响。 */
@@ -1287,16 +1920,32 @@ function playCordSound() {
   const gain = clamp01(state.fx);
   if (gain <= 0.01) return;
 
-  cordAudio.volume = gain;
-  try {
-    cordAudio.pause();
-    cordAudio.currentTime = 0;
-  } catch {
-    /* 还没解码完，直接播也一样能出声 */
-  }
+  // 优先挑一个闲着的；两个都还在响就轮过去，谁也不打断谁
+  const idle = cordAudios.find((a) => a.paused);
+  const a = idle || cordAudios[cordTurn];
+  cordTurn = 1 - cordAudios.indexOf(a);
 
-  const p = cordAudio.play();
-  if (p && p.catch) p.catch(() => {});
+  const fire = (node) => {
+    node.volume = gain;
+    try {
+      node.currentTime = 0;
+    } catch {
+      /* 还没解码完，直接播也一样能出声 */
+    }
+    const p = node.play();
+    if (p && p.catch) {
+      // 极少数情况这次 play 被打断（切页、换音频设备），换另一个实例补一声
+      p.catch(() => {
+        const b = cordAudios.find((x) => x !== node);
+        if (!b) return;
+        b.volume = gain;
+        const q = b.play();
+        if (q && q.catch) q.catch(() => {});
+      });
+    }
+  };
+
+  fire(a);
 }
 
 function bindTheme() {
@@ -1343,6 +1992,89 @@ function bindCreate() {
   });
 }
 
+/* ---------------- 右上角的公告：内容读根目录的 notice.txt ----------------
+   改公告只改 notice.txt，不用动代码。txt 里换行、空行都会原样显示，
+   想分段就多敲几个回车。 */
+const NOTICE_TXT = "notice.txt";
+let noticeCache = null; // 读成功一次就记住，再开不用重新请求
+
+async function loadNotice() {
+  if (noticeCache !== null) return noticeCache;
+  // 带时间戳 + no-store：改完 notice.txt 刷新一下就一定是新的，不吃浏览器缓存
+  const res = await fetch(`${NOTICE_TXT}?t=${Date.now()}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = (await res.text()).replace(/\r\n/g, "\n").trim();
+  noticeCache = text;
+  return text;
+}
+
+function paintNotice(text) {
+  if (!el.noticeBody) return;
+  el.noticeBody.textContent = "";
+  if (!text) {
+    const p = document.createElement("p");
+    p.className = "notice__hint";
+    p.textContent = "暂无公告。";
+    el.noticeBody.appendChild(p);
+    return;
+  }
+  // 用 textContent 而不是 innerHTML：txt 里写了 < > 也只会当文字显示
+  const pre = document.createElement("div");
+  pre.className = "notice__text";
+  pre.textContent = text;
+  el.noticeBody.appendChild(pre);
+}
+
+function bindNotice() {
+  if (!el.btnNotice || !el.noticeDialog) return;
+
+  el.btnNotice.addEventListener("click", async () => {
+    el.noticeDialog.showModal();
+    if (noticeCache === null && el.noticeBody) {
+      el.noticeBody.innerHTML = '<p class="notice__hint">加载中…</p>';
+    }
+    try {
+      paintNotice(await loadNotice());
+    } catch (err) {
+      noticeCache = null;
+      if (!el.noticeBody) return;
+      // 双击 index.html（file://）时浏览器一律禁止脚本读本地文件，这不是 txt 写错了
+      if (location.protocol === "file:") {
+        el.noticeBody.innerHTML =
+          '<p class="notice__hint">双击打开的页面读不了本地 txt（浏览器的安全限制）。<br />换成 http 打开就能显示：在本目录运行 python -m http.server，再访问 127.0.0.1:8000；部署到线上也正常。</p>';
+      } else {
+        el.noticeBody.innerHTML = '<p class="notice__hint">公告没读到：确认根目录有 notice.txt（扩展名别变成 notice.txt.txt，编码用 UTF-8）</p>';
+      }
+    }
+  });
+}
+
+/* ---------------- 设定里的「全屏」：等于帮你按一下 F11 ---------------- */
+function bindFullscreen() {
+  const btn = el.btnFullscreen;
+  if (!btn || !document.documentElement.requestFullscreen) return;
+
+  const sync = () => {
+    btn.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+  };
+
+  btn.addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      toast("这个浏览器不让网页全屏，直接按 F11 也行");
+    }
+    sync();
+  });
+
+  document.addEventListener("fullscreenchange", sync);
+  sync();
+}
+
 /* ---------------- 启动 ---------------- */
 function init() {
   document.querySelectorAll("[data-site-name]").forEach((node) => {
@@ -1378,7 +2110,10 @@ function init() {
 
   bindSettings();
   bindGuest();
+  bindAuto();
   bindBgm();
+  bindEvents();
+  buildSnow();
   bindTheme();
   vizBuild();
   vizStart();
@@ -1407,3 +2142,6 @@ window.MyCorner = {
   render: renderCount,
   corner: cornerSwitch,
 };
+
+
+
