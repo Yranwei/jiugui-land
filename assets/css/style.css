@@ -21,9 +21,9 @@
   --radius-md: 18px;
   --radius-sm: 12px;
 
-  /* 右下角小动画的宽度；桌沿高度也从它推算，这样她「被桌沿挡住多少」永远一样，
-     不会因为浏览器缩放/换屏幕就变样 */
+  /* 右下角小动画的宽度（她的大小跟着窗口走） */
   --corner-w: clamp(104px, 13vw, 176px);
+  /* 屏幕最底下那条桌沿：厚度跟着她走（这样她被挡住的比例恒定、永远坐实在沿上） */
   --ledge: calc(var(--corner-w) * 0.23);
 
   --shadow-sm: 0 6px 16px rgba(111, 74, 120, 0.08);
@@ -39,6 +39,18 @@
 
 html {
   scroll-behavior: smooth;
+  /* 整站隐掉滚动条：视觉干净，滚轮 / 触屏 / 键盘照样能滚 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  /* 跑道上的角色靠 transform 跑到屏幕外，transform 会撑大横向可滚区域。
+     这里只裁掉多出来的那点、不建滚动容器：手机上页面一旦能横向拖，
+     贴底的桌沿就会跟着抖、甚至整条刷不出来（Auto 连续召唤时最明显） */
+  overflow-x: clip;
+}
+
+::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 body {
@@ -631,6 +643,64 @@ main {
   opacity: 0;
 }
 
+/* 提示字给字幕让位：有台词在响的时候先隐起来 */
+.stage__hint.is-mute {
+  opacity: 0;
+}
+
+/* 字幕：跟提示字同一个位置，谁在说话就显示那一句。
+   上面是日语原话，下面一行小一号的中文。平时整块透明不占位。 */
+.stage__sub {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 27%;
+  width: min(92%, 560px);
+  margin: 0;
+  padding: 0 4px;
+  transform: translate(-50%, -50%) translateY(6px);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.stage__sub.is-on {
+  opacity: 1;
+  transform: translate(-50%, -50%) translateY(0);
+}
+
+.stage__sub-ja,
+.stage__sub-zh {
+  margin: 0;
+  text-wrap: balance;
+  text-shadow: 0 2px 14px rgba(47, 36, 51, 0.28);
+}
+
+.stage__sub-ja {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  color: var(--plum);
+  opacity: 0.55; /* 跟原来那行提示字一个观感，别太扎眼 */
+}
+
+.stage__sub-zh {
+  margin-top: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+  opacity: 0.72;
+}
+
+/* 只有日语、没有中文时，别留一段空白 */
+.stage__sub-zh:empty {
+  display: none;
+}
+
 /* 原来这一块是打台词的白板 / 字幕，后来换成一排跟着音乐跳的柱子，
    现在柱子也按用户要求整块删掉了，这个位置保持空白。 */
 
@@ -980,11 +1050,57 @@ main {
   bottom: calc(var(--ledge) + 12px);
   z-index: 7;
   display: flex;
-  flex-wrap: wrap;
-  /* 窄屏上「音乐 / 换歌 / 换嘉宾 / 换音效」放不下就换行，不顶出屏幕 */
+  align-items: center;
   max-width: calc(100vw - 24px);
   gap: 8px;
+}
+
+/* 桌面端：按钮直接排开；「菜单」这个总开关只在手机上出现 */
+.dock__list {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+}
+
+.dock .dock__more {
+  display: none;
+}
+
+/* 手机上那颗「菜单」换成一只小兔子：不要白底胶囊，整只兔子就是按钮。
+   原图朝左，这里用 scaleX(-1) 把它左右翻过来朝右（按钮在左下角，朝内）。 */
+.dock__btn.dock__more {
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+.dock__btn.dock__more:hover,
+.dock__btn.dock__more:active {
+  transform: none;
+  background: none;
+}
+
+.dock__btn.dock__more .dock__usagi {
+  width: 47px;
+  height: auto;
+  image-rendering: auto;
+  transform: scaleX(-1);
+  filter: drop-shadow(0 4px 9px rgba(111, 74, 120, 0.3));
+  transition: transform 0.14s ease;
+}
+
+.dock__btn.dock__more:hover .dock__usagi {
+  transform: scaleX(-1) translateY(-2px);
+}
+
+.dock__btn.dock__more:active .dock__usagi {
+  transform: scaleX(-1) scale(0.93);
 }
 
 .dock__btn {
@@ -1532,6 +1648,11 @@ kbd {
   grid-template-columns: 66px 1fr 48px;
 }
 
+/* 空闲自语：右边是「180 秒」这种，数字列放宽一点 */
+.vols--idle .vol {
+  grid-template-columns: 38px 1fr 56px;
+}
+
 .vol {
   display: grid;
   grid-template-columns: 38px 1fr 48px;
@@ -1951,6 +2072,186 @@ body.is-party .corner-gif.is-settle {
   }
 }
 
+/* 摆在柜台上的空杯子：坐在桌沿顶面、小恶魔左手边，底边被桌沿前沿压住一点点，
+   看起来是「放在台面上」，不是飘着。尺寸跟着 --corner-w 一起缩放。 */
+.desk-cup {
+  position: fixed;
+  /* 0.99 是它跟柜台边的关系，末尾那 5px 是统一往左挪的余量（干没干杯都一样） */
+  right: calc(max(8px, env(safe-area-inset-right)) + var(--corner-w) * 0.99 + 5px);
+  bottom: calc(var(--ledge) * 0.86);
+  /* 压在桌沿（5）和她（4）上面，裙子不会盖住杯子；菜单（8）仍然比杯子高 */
+  z-index: 6;
+  width: auto;
+  height: calc(var(--corner-w) * 0.22);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(0 2px 4px rgba(57, 22, 42, 0.24));
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.desk-cup img {
+  display: block;
+  height: 100%;
+  width: auto;
+}
+
+.desk-cup:hover,
+.desk-cup.is-open {
+  transform: translateY(-2px);
+  filter: drop-shadow(0 3px 7px rgba(57, 22, 42, 0.3));
+}
+
+.desk-cup:active {
+  transform: translateY(0);
+}
+
+/* 杯子的小菜单：贴着杯口往左展开，右边缘和杯子对齐，不会顶出屏幕 */
+.cup-menu {
+  position: fixed;
+  right: calc(max(8px, env(safe-area-inset-right)) + var(--corner-w) * 0.99 + 11px);
+  bottom: calc(var(--ledge) * 0.86 + var(--corner-w) * 0.22 + 8px);
+  z-index: 8;
+  display: none;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid rgba(122, 79, 130, 0.16);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 12px 26px rgba(80, 44, 86, 0.2);
+}
+
+.cup-menu.is-open {
+  display: flex;
+}
+
+.cup-menu__item {
+  padding: 6px 12px;
+  border: 1px solid rgba(122, 79, 130, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--plum);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.16s ease;
+}
+
+.cup-menu__item:hover {
+  transform: translateY(-1px);
+  background: var(--pink);
+  color: #fff;
+}
+
+.cup-menu__item:active {
+  transform: translateY(1px);
+}
+
+html[data-theme="dark"] .cup-menu__item {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--pink);
+}
+
+/* 干杯后站起来的她：一张 12 列 × 4 行的图集（格子 511×360，内容 340 高、上下各 10px 透明间隔），
+   JS 按时间切 background-position。盒子不裁切内容，屏幕窄时被边缘切掉一点是允许的。 */
+.corner-anim {
+  position: fixed;
+  /* 贴死右边：往右探出 0.25 × --corner-w（1280 宽时约 42px），右边被切掉一截是允许的。
+     env() 带 0px 兜底，横屏刘海机会自动把这份溢出抵掉，不会压到安全区里 */
+  right: calc(env(safe-area-inset-right, 0px) - var(--corner-w) * 0.25);
+  /* 往桌沿里沉下去一点，只露出上半身（桌沿本身不透明、压在她前面） */
+  bottom: calc(var(--ledge) * 0.2);
+  width: calc(var(--corner-w) * 1.95);
+  aspect-ratio: 511 / 360;
+  z-index: 4;
+  display: none;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  /* 要能按住摸头（见下面「站着那只也能摸」），display:none 的时候本来也收不到点击 */
+  pointer-events: auto;
+  touch-action: none;
+}
+
+body.is-cup-standing .corner-anim {
+  display: block;
+}
+
+/* 杯子不跟着她动：干没干杯都停在 .desk-cup 自己那条 right 上（没有 is-cup-standing 覆写），
+   她站起来往右挪以后，杯子就落在她左侧身位那一块，靠 .desk-cup 的 z-index: 6 保证看得见 */
+
+/* 站着的时候，原来趴在柜台后面那只先退场（连点击也一起收掉，
+   免得点到看不见的旧位置把手套唤出来） */
+body.is-cup-standing .corner-gif {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 站着那只也能摸（启动态摸头） ---------- */
+/* 她被摸的时候不是换图集里的帧，而是在盒子上面盖一层独立的小动图：
+   单格和 cup-anim.webp 的格子一模一样是 511×360（内容 340 高、上下各留 10px 透明），
+   所以 100% 100% 铺满盒子时，跟图集里那一格严丝合缝，不会左右上下错开。
+   两张都只在摸的时候显形，平时 opacity: 0，连图都还不用下。 */
+/* 覆盖层不能做淡入：底图是在同一个 class 里被关掉的，只要覆盖层还有哪怕 90ms
+   的 opacity 过渡，中间就有一小段「底图没了、上面还没亮」的空窗，看着就是她闪一下就没了。
+   所以这里是硬切——两个状态在同一次样式计算里到位，等于一帧换完，不留空。 */
+.corner-anim::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-position: 0 0;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.corner-anim.is-pet-lag::after {
+  background-image: url("../img/cup-pet-14.webp?v=2");
+  opacity: 1;
+}
+
+.corner-anim.is-pet-happy::after {
+  background-image: url("../img/cup-pet-15.webp?v=2");
+  opacity: 1;
+}
+
+/* 摸头这层是「站直的她」整张图，底下图集要是还演着（尤其醉酒那段是抱胸姿势），
+   就会从手臂两侧的透明处透出来，看着像两个她叠在一起。
+   所以摸头期间把底下的图集关掉——反正松手就接待机，本来就该是站直的样子。
+   这里必须 !important：background-image 是 JS 写在 inline style 上的。 */
+.corner-anim.is-pet-lag,
+.corner-anim.is-pet-happy {
+  background-image: none !important;
+}
+
+/* 她一压一弹的节拍和趴着那只完全相同（720ms 一个来回）。
+   这里不能像 .corner-gif 那样把 cornerPlay 一起写上：她的图集是 JS 每帧改
+   background-position 演的，CSS 动画插不进去，也不会被这里顶掉。 */
+.corner-anim.is-squish {
+  animation: cornerPet 720ms cubic-bezier(0.4, 0, 0.35, 1) infinite;
+}
+
+.corner-anim.is-settle {
+  animation: cornerSettle 320ms cubic-bezier(0.22, 0.9, 0.3, 1) both;
+}
+
+/* 她站起来之后头顶高了将近一倍，手套得跟着抬上去：glove.png 铺满整个盒子、
+   掌心在正中（0.513 / 0.519），所以让「盒子中心」落在头顶偏上一点就行。
+   下面的系数就是从这个中心位置反算的（right 越小越靠右、bottom 越大越高）。
+   倾角比平时（-16deg）再逆时针歪一些，-20deg。 */
+body.is-cup-standing .corner-glove {
+  right: calc(max(8px, env(safe-area-inset-right)) + var(--corner-w) * 0.25);
+  bottom: calc(var(--corner-w) * 0.9);
+  width: calc(var(--corner-w) * 0.42);
+  transform: rotate(-20deg);
+}
+
 /* 屏幕最底下那条桌沿：单独一层、铺满整宽，摸头时它不缩不放 */
 .desk-edge {
   position: fixed;
@@ -2121,6 +2422,19 @@ body.is-party .corner-gif.is-settle {
     font-size: 12px;
   }
 
+  /* 手机上字幕两行都缩一点，日语句子长，别顶到边 */
+  .stage__sub {
+    width: 94%;
+  }
+
+  .stage__sub-ja {
+    font-size: 15.5px;
+  }
+
+  .stage__sub-zh {
+    font-size: 11px;
+  }
+
   .stage__viz {
     gap: 3px;
     height: calc(var(--imgw) * 0.4);
@@ -2166,6 +2480,207 @@ body.is-party .corner-gif.is-settle {
 
   .cord__icon::before {
     font-size: 9px;
+  }
+
+  /* ---------- 手机竖屏：把版面收成一条一条，别互相挤 ---------- */
+  .brand__name {
+    max-width: 88px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 14px;
+  }
+
+  .brand__mark {
+    font-size: 16px;
+  }
+
+  .topbar__nav {
+    gap: 6px;
+  }
+
+  .ghost-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .hero {
+    padding: 16px 14px 0;
+  }
+
+  /* 这行大写字母带 0.26em 字距，窄屏会顶出边 */
+  .eyebrow {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+  }
+
+  .title {
+    font-size: clamp(32px, 11.5vw, 48px);
+  }
+
+  /* 三个大按钮原来写死 178px 宽，两行都放不下；改成两列，Auto 独占一行 */
+  .cta-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 0 14px;
+  }
+
+  .cta {
+    padding: 13px 10px;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+  }
+
+  .cta--guest,
+  .cta--auto {
+    width: 100%;
+    padding: 13px 0;
+  }
+
+  .cta__spark {
+    width: 18px;
+    height: 18px;
+    margin-right: 6px;
+  }
+
+  .auto-wrap {
+    display: flex;
+    grid-column: 1 / -1;
+  }
+
+  .auto-wrap > .cta {
+    width: 100%;
+  }
+
+  .auto-menu {
+    min-width: 186px;
+  }
+
+  .stage__hint {
+    width: 84%;
+    font-size: 13px;
+  }
+
+  .hint {
+    margin: 12px 16px 0;
+    font-size: 11.5px;
+    line-height: 1.7;
+  }
+
+  /* 下方那排按钮是 fixed 的，页脚必须多留出这一条高度 */
+  .footer {
+    margin-top: 84px;
+    padding: 18px 16px calc(26px + var(--ledge) + 54px);
+    font-size: 11.5px;
+  }
+
+  /* ---------- 手机：五个小按钮收成一个「菜单」，点开才往上展开 ---------- */
+  .dock .dock__more {
+    display: inline-flex;
+  }
+
+  /* 兔子往左下挪：贴着屏幕左边、屁股坐到桌沿上沿，别往下陷进去 */
+  .dock {
+    left: max(4px, env(safe-area-inset-left));
+    bottom: calc(var(--ledge) - 3px);
+  }
+
+  .dock__btn.dock__more {
+    margin-left: -2px;
+  }
+
+  .dock__btn.dock__more .dock__usagi {
+    width: 54px;
+  }
+
+  .dock__list {
+    display: none;
+  }
+
+  .dock.is-open .dock__list {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 8px);
+    display: flex;
+    flex-direction: column;
+    /* 面板宽度只按最长的那个按钮算，格子统一成同宽，不再有 126px 的死宽 */
+    align-items: stretch;
+    gap: 5px;
+    /* 面板宽度按里面最宽的那个按钮定，不再留 126px 的死宽度 */
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    min-width: 0;
+    padding: 5px;
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow: 0 16px 34px rgba(80, 44, 86, 0.24), 0 0 0 1px rgba(122, 79, 130, 0.14);
+  }
+
+  .dock__list .dock__btn {
+    width: auto;
+    justify-content: flex-start;
+    gap: 5px;
+    padding: 5px 10px 5px 7px;
+    box-shadow: none;
+    transform: none;
+  }
+
+  /* 「事件」外面多包了一层（要给事件小列表定位），也让这层跟着面板同宽，
+     不然这一格会比旁边几格短一截 */
+  .dock.is-open .dock__list .dock-event {
+    display: flex;
+    width: 100%;
+  }
+
+  .dock.is-open .dock__list .dock-event .dock__btn {
+    width: 100%;
+  }
+
+  /* 展开时兔子往上跳一下，表示开着（不再给按钮上底色） */
+  .dock.is-open .dock__btn.dock__more {
+    background: none;
+  }
+
+  .dock.is-open .dock__btn.dock__more .dock__usagi {
+    transform: scaleX(-1) translateY(-3px) rotate(-5deg);
+  }
+}
+
+/* 手机而且屏不高（iPhone SE 这类 667）：舞台再压一档，首屏不至于挤成一团 */
+@media (max-width: 560px) and (max-height: 720px) {
+  .hero {
+    padding-top: 10px;
+  }
+
+  .title {
+    font-size: clamp(30px, 10.5vw, 44px);
+  }
+
+  .stage {
+    --imgw: clamp(104px, 27vw, 150px);
+    margin-top: 12px;
+  }
+
+  .cta-row {
+    margin-top: 10px;
+  }
+
+  .cta {
+    padding: 11px 8px;
+    font-size: 14.5px;
+  }
+
+  .cta--guest,
+  .cta--auto {
+    padding: 11px 0;
+  }
+
+  .hint {
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.65;
   }
 }
 
@@ -2323,6 +2838,16 @@ html[data-theme="dark"] .dock__btn.is-on {
   box-shadow:
     0 0 0 2px rgba(255, 157, 192, 0.45),
     0 6px 18px rgba(255, 157, 192, 0.16);
+}
+
+/* 兔子那颗按钮在深色底下也不许有底：上面 .dock__btn 的深色底/边框/阴影
+   会盖住浅色主题里写的 background: none，这里按同一条规则把它压平 */
+html[data-theme="dark"] .dock__btn.dock__more,
+html[data-theme="dark"] .dock__btn.dock__more:hover,
+html[data-theme="dark"] .dock__btn.dock__more:active {
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
 /* 设置面板里的开关、按钮 */
@@ -2531,4 +3056,97 @@ body.is-snap .snap-hand {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
   filter: blur(0) drop-shadow(0 16px 28px rgba(38, 12, 44, 0.42));
+}
+/* ============ 开屏：七团魂火 + 烧纸进场 ============
+   这一整块画在一张全屏 canvas 上（逻辑在 main.js 的 initIntro）：
+   黑纸 → 七团魂火从左到右依次点亮 → 一条不规则火线从底部往上把黑纸吃掉，
+   挖空的像素直接透出下面的站，所以是「烧穿纸、进网站」。
+   系统里开了「减少动态效果」的人不播，直接进站。 */
+.intro-fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 9998; /* 压在七团下面，只当「黑纸」这一层 */
+  display: block;
+  background: #000;
+  touch-action: none;
+  opacity: 1;
+  transition: opacity 0.26s linear;
+}
+
+.intro-fx.is-done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 七团魂火是 DOM 图片（不画进 canvas，画布才不会被 file:// 的图片污染） */
+.intro-spirits {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.26s linear;
+}
+
+.intro-spirits img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  opacity: 0;
+  transform-origin: 50% 50%;
+  will-change: opacity, transform, filter;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.intro-spirits.is-done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 点着的火：单独一块画布画火焰粒子（只画不读，file:// 打开也不会被污染）。
+   压在魂火上面一层，但只是些小亮点，不会糊住脸。 */
+.intro-flamefx {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 跳过提示：晚一点才浮出来，别抢魂火的戏 */
+.intro-skip {
+  position: fixed;
+  z-index: 10000;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 7vh);
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(255, 240, 248, 0.5);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+/* 文案由 JS 按阶段换（等点击→轻点，烧掉这张纸；烧起来→轻点跳过），加 .is-on 才浮出来 */
+.intro-skip.is-on {
+  opacity: 1;
+}
+
+.intro-skip.is-done {
+  opacity: 0 !important;
+  transition: opacity 0.2s linear;
+  animation: none;
+}
+
+/* 开屏期间别让底下的页面跟着滚 */
+body.intro-lock {
+  overflow: hidden;
 }

@@ -28,8 +28,8 @@ const CONFIG = {
     "整 {n} 次……我都记着呢，一次都没漏",
   ],
 
-  // 长时间没人点，舞台中间的字会换成下面这句
-  idleLine: "……你去哪儿了？我等你好久了",
+  // 长时间没人点也不出字了：那块位置只在有人声时才显示台词
+  idleLine: "",
   idleDelay: 18000,
 
   // 小概率抽到的炫彩款：出现概率 + 它自己的台词
@@ -52,8 +52,8 @@ const CONFIG = {
   ],
   rainbowPetLines: ["彩虹头也只给你一个人摸", "掉色了也不许停手哦"],
 
-  // 舞台中间平时显示的字
-  hintText: "点下面的「干杯」她就跑出来，跑的时候可以按住摸头",
+  // 舞台中间平时不显示任何字，只有人声起来才换成台词
+  hintText: "",
 
   // 后续功能卡片：加一条这里就会自动多一张卡
   features: [
@@ -63,6 +63,55 @@ const CONFIG = {
     { emoji: "💬", title: "自定义台词", desc: "在页面上直接编辑她要说的话。", tag: "计划中" },
   ],
 };
+
+/* ---------------- 一进站就把素材排进下载队列 ----------------
+   开屏那几秒正好拿来下载：除 BGM 以外的图全部提前要一遍，语音本来就各自
+   preload="auto"，所以等玩家把纸烧掉进来时，角色 / 事件图 / 语音都已经在缓存里。
+   BGM 故意不动（一首就几 MB，点了「音乐」再拉）。
+   注意：这里写的 ?v= 必须和 style.css / 本文件里实际引用的版本号一致，
+   否则缓存 key 不同会变成两份，反而多下一次。 */
+const WARM_IMAGES = [
+  "assets/img/character.png",
+  "assets/img/achievement.png",
+  "assets/img/glass.png",
+  "assets/img/glass-a.png",
+  "assets/img/recorder.png",
+  "assets/img/glove.png",
+  "assets/img/xmas-cap.png",
+  "assets/img/snap-hand.png",
+  "assets/img/snap-hand-strip.png",
+  "assets/img/runner-xmas.png",
+  "assets/img/runner-xmas.gif",
+  "assets/img/corner-a.png",
+  "assets/img/corner-a-body.png",
+  "assets/img/corner-b.png",
+  "assets/img/corner-b-body.png",
+  "assets/img/corner-c.png",
+  "assets/img/corner-c-body.png",
+  "assets/img/corner-c07.png",
+  "assets/img/cup-anim.webp?v=4",
+  "assets/img/cup-pet-14.webp?v=2",
+  "assets/img/cup-pet-15.webp?v=2",
+  "assets/img/dock-usagi.webp?v=1",
+  "assets/img/spirits/spirit-1.webp",
+  "assets/img/spirits/spirit-2.webp",
+  "assets/img/spirits/spirit-3.webp",
+  "assets/img/spirits/spirit-4.webp",
+  "assets/img/spirits/spirit-5.webp",
+  "assets/img/spirits/spirit-6.webp",
+  "assets/img/spirits/spirit-7.webp",
+];
+
+const warmHold = []; // 留着引用，别让浏览器把还没用到的图回收掉
+
+(function warmAssets() {
+  for (const src of WARM_IMAGES) {
+    const im = new Image();
+    im.decoding = "async";
+    im.src = src;
+    warmHold.push(im);
+  }
+})();
 
 /* ---------------- 状态 ---------------- */
 const STORAGE_KEY = "mycorner.state.v1";
@@ -80,6 +129,8 @@ const defaultState = {
   // 跑道角色的大小倍数：小恶魔 / 特邀嘉宾各一套，1 就是原来的随机档位
   charScale: 1,
   guestScale: 1,
+  idleVoice: true, // 空闲自语：没人操作时她自己说一小段
+  idleGap: 30, // 空闲多少秒说一次（秒）
 };
 
 let state = loadState();
@@ -111,6 +162,9 @@ const el = {
   runnerTpl: $("#runnerTpl"),
   probe: $("#stageProbe"),
   stageHint: $("#stageHint"),
+  stageSub: $("#stageSub"),
+  stageSubJa: $("#stageSubJa"),
+  stageSubZh: $("#stageSubZh"),
   stageViz: $("#stageViz"),
   burst: $("#burst"),
   popBtn: $("#popBtn"),
@@ -130,6 +184,9 @@ const el = {
   cornerGif: $("#cornerGif"),
   cornerFront: $("#cornerGifFront"),
   cornerGlove: $("#cornerGlove"),
+  deskCup: $("#deskCup"),
+  cupMenu: $("#cupMenu"),
+  cupAnim: $("#cupAnim"),
   guestBtn: $("#guestBtn"),
   guestLabel: $("#guestLabel"),
   guestBadge: $("#guestBadge"),
@@ -145,6 +202,9 @@ const el = {
   bgmNext: $("#bgmNext"),
   eventBtn: $("#eventBtn"),
   eventMenu: $("#eventMenu"),
+  dock: $("#dock"),
+  dockMore: $("#dockMore"),
+  dockList: $("#dockList"),
   snapHand: $("#snapHand"),
   toast: $("#toast"),
   snowfall: $("#snowfall"),
@@ -161,6 +221,10 @@ const el = {
   sizeCharNum: $("#sizeCharNum"),
   sizeGuest: $("#sizeGuest"),
   sizeGuestNum: $("#sizeGuestNum"),
+  optIdleVoice: $("#optIdleVoice"),
+  idleWrap: $("#idleVoiceWrap"),
+  idleGap: $("#idleGap"),
+  idleGapNum: $("#idleGapNum"),
 };
 
 // 三路音量都夹在 0–1，坏数据不至于把声音拉爆
@@ -177,14 +241,117 @@ const SOUND_SRC = {
   common: "assets/audio/common.mp3",
   special: "assets/audio/special.mp3",
   guest: "assets/audio/guest.mp3",
-  // 事件面板：拉开菜单时一声，选定事件后再随机抽一句「好」
-  open: "assets/audio/xuanze.mp3",
-  pick: ["assets/audio/hao1.mp3", "assets/audio/hao2.mp3", "assets/audio/hao3.mp3", "assets/audio/hao4.mp3"],
+  // 事件面板：拉开菜单时一声，选定事件后再随机抽一句「好」（这两句是人声，放在 voice/ 里）
+  open: "assets/audio/voice/xuanze.mp3",
+  pick: [
+    "assets/audio/voice/hao1.mp3",
+    "assets/audio/voice/hao2.mp3",
+    "assets/audio/voice/hao3.mp3",
+    "assets/audio/voice/hao4.mp3",
+  ],
 };
 
 // 普通款：每次点击都复制一份自己播，可以叠着响，互不打断
 const commonProto = new Audio(SOUND_SRC.common);
 commonProto.preload = "auto";
+
+/* ---------------- 开场招呼：网页一打开就说一句（人声，放在 voice/ 里） ---------------- */
+const WELCOME_SRC = "assets/audio/voice/DL_HuiLai.mp3";
+const welcomeProto = new Audio(WELCOME_SRC);
+welcomeProto.preload = "auto";
+let welcomePlayed = false;
+// 这句招呼正在说的时候，其他语音（摸摸那几句、拉面板、选定那句「好」、干杯那两声）一律不开口
+let welcomeOn = false;
+// 从打开页面到这句真正说完为止都是 true。跟 welcomeOn 的区别在「被浏览器拦下还没补上」
+// 和「文件还没加载好」这两段——那会儿 welcomeOn 还是 false，但招呼确实没说完，别人也不许抢。
+let welcomePending = true;
+let welcomeTimer = 0;
+
+// 所有「人声」开口前都问这一句，true 就闭嘴
+function welcomeGate() {
+  return welcomeOn || welcomePending;
+}
+
+function endWelcomeGate() {
+  welcomeOn = false;
+  if (welcomeTimer) {
+    window.clearTimeout(welcomeTimer);
+    welcomeTimer = 0;
+  }
+}
+
+// 这句招呼彻底不用再等了（说完了 / 出错了 / 压根不会播）才放行别人
+function finishWelcome() {
+  endWelcomeGate();
+  welcomePending = false;
+}
+
+function playWelcome() {
+  // 派对模式里所有声音都要让路，这句招呼也不例外
+  if (welcomePlayed) return;
+  if (!state.sound || clamp01(state.voice) <= 0 || partyOn) {
+    welcomePending = false; // 这句不会播了，别一直挡着别人
+    return;
+  }
+  welcomePlayed = true;
+
+  const a = welcomeProto.cloneNode();
+  a.volume = clamp01(state.voice);
+  attachSubtitle(a); // 这句招呼也上字幕
+  welcomeOn = true;
+
+  // 兜底：ended 万一没来（切后台之类），按长度硬解锁；长度还没读到就先按 8 秒算
+  const arm = () => {
+    const secs = isFinite(a.duration) && a.duration > 0 ? a.duration : 8;
+    if (welcomeTimer) window.clearTimeout(welcomeTimer);
+    welcomeTimer = window.setTimeout(finishWelcome, secs * 1000 + 400);
+  };
+  a.addEventListener("loadedmetadata", arm, { once: true });
+  a.addEventListener("ended", finishWelcome, { once: true });
+  a.addEventListener("error", finishWelcome, { once: true });
+  arm();
+
+  const retry = () => {
+    window.removeEventListener("pointerdown", retry, true);
+    window.removeEventListener("keydown", retry, true);
+    // 先让这一下自己的音效响出来，再补她这句招呼
+    window.setTimeout(() => {
+      welcomePlayed = false;
+      playWelcome();
+    }, 240);
+  };
+
+  const p = (() => {
+    try {
+      return a.play();
+    } catch {
+      endWelcomeGate();
+      return null;
+    }
+  })();
+  if (p && typeof p.catch === "function") {
+    // 被浏览器的自动播放策略拦下：这句没响，就把让路的闸门放开，等她第一次被点、被按键再补
+    p.catch(() => {
+      endWelcomeGate();
+      window.addEventListener("pointerdown", retry, true);
+      window.addEventListener("keydown", retry, true);
+    });
+  }
+}
+
+/* 这句招呼不等固定延时：音频一「能出声」（canplay / canplaythrough / loadeddata）
+   就立刻播；浏览器已经缓存在手里（readyState 够高）时直接播。 */
+function armWelcome() {
+  if (welcomePlayed) return;
+  if (welcomeProto.readyState >= 3) {
+    playWelcome();
+    return;
+  }
+  const kick = () => playWelcome();
+  welcomeProto.addEventListener("canplay", kick, { once: true });
+  welcomeProto.addEventListener("canplaythrough", kick, { once: true });
+  welcomeProto.addEventListener("loadeddata", kick, { once: true });
+}
 
 // 特邀嘉宾：单独一条 guest.mp3
 const guestProto = new Audio(SOUND_SRC.guest);
@@ -284,13 +451,15 @@ function playSound(kind = "common") {
 }
 
 /* 界面提示音（拉菜单 / 选定事件）：跟普通音效一样的规矩——
-   关了声音就不响，派对模式只留 BGM，音量走「音效」那一路。 */
+   关了声音就不响，派对模式只留 BGM，开场招呼正说着也不插嘴，音量走「音效」那一路。 */
 function playUiSound(proto) {
   if (!state.sound || !proto) return;
   if (partyOn) return;
+  if (welcomeGate()) return;
   try {
     const a = proto.cloneNode();
     a.volume = clamp01(state.fx);
+    attachSubtitle(a); // 选事件那几句也是人声，一样出字幕
     liveCommon.add(a);
     const done = () => liveCommon.delete(a);
     a.addEventListener("ended", done, { once: true });
@@ -307,6 +476,7 @@ const OPEN_COOLDOWN = 5000;
 let openReadyAt = 0;
 
 function playOpenSound() {
+  if (welcomeGate()) return; // 开场那句还没说完：放过这一声，也别把 5 秒冷却吃掉
   const now = Date.now();
   if (now < openReadyAt) return;
   openReadyAt = now + OPEN_COOLDOWN;
@@ -318,7 +488,7 @@ function playPickSound() {
 }
 
 /* 三路音量一次推到所有正在响的声音上：
-   语音 → 右下角摸摸语音（ps1–3）
+   语音 → 所有说话的人声（ps1–5 / ganbei1–5 / yinjiu1–4）
    音乐 → 背景音乐
    音效 → 出场 / 炫彩 / 特邀嘉宾 / 拉灯   */
 function applyVolumes() {
@@ -342,8 +512,14 @@ function applyVolumes() {
   if (bgmAudio) bgmAudio.volume = bgm;
 }
 
-/* ---------------- 右下角的摸摸语音（ps1–3：一条说完再冷 5 秒） ---------------- */
-const PS_LIST = ["assets/audio/ps1.mp3", "assets/audio/ps2.mp3", "assets/audio/ps3.mp3"];
+/* ---------------- 右下角的摸摸语音（ps1–5：一条说完再冷 3 秒） ---------------- */
+const PS_LIST = [
+  "assets/audio/voice/ps1.mp3",
+  "assets/audio/voice/ps2.mp3",
+  "assets/audio/voice/ps3.mp3",
+  "assets/audio/voice/ps4.mp3",
+  "assets/audio/voice/ps5.mp3",
+];
 const PS_COOLDOWN = 3000; // 这一条播完之后，隔这么久才许下一条
 
 const psAudio = new Audio();
@@ -386,6 +562,7 @@ psAudio.addEventListener("loadedmetadata", () => {
 
 function cornerVoice() {
   if (!state.sound || !PS_LIST.length) return;
+  if (welcomeGate()) return; // 开场那句还没说完，先不插嘴
   if (psBusy) return; // 上一条还没说完，等它说完
   if (Date.now() < psReadyAt) return; // 还在冷场里
 
@@ -409,6 +586,300 @@ function cornerVoice() {
   clearTimeout(psTimer);
   psTimer = setTimeout(psRelease, (len + 0.8) * 1000);
 }
+
+/* ---------------- 干杯那套动作自己的语音 ----------------
+   举杯一进来喊一声「干杯」（ganbei1–5 随机），进喝酒段后再过 1 秒喊一声（yinjiu1–4 随机）。
+   规矩只有一条：同一时间只响一个，后触发的直接把前面那条掐掉换自己。 */
+const CUP_VOICE = {
+  cheers: [
+    "assets/audio/voice/ganbei1.mp3",
+    "assets/audio/voice/ganbei2.mp3",
+    "assets/audio/voice/ganbei3.mp3",
+    "assets/audio/voice/ganbei4.mp3",
+    "assets/audio/voice/ganbei5.mp3",
+  ],
+  drink: [
+    "assets/audio/voice/yinjiu1.mp3",
+    "assets/audio/voice/yinjiu2.mp3",
+    "assets/audio/voice/yinjiu3.mp3",
+    "assets/audio/voice/yinjiu4.mp3",
+  ],
+};
+
+const CUP_VOICE_DELAY_DRINK = 1000; // 进喝酒段后隔这么久才喊（举杯那声刚起头，留个呼吸）
+
+const cupVoiceAudio = new Audio();
+cupVoiceAudio.preload = "auto";
+const cupVoiceLast = { cheers: -1, drink: -1 }; // 别连着两次抽到同一句
+let cupVoiceTimer = 0; // 还在等延迟的那一声
+let cupVoiceSeq = 0; // 每次开口/取消都 +1，延迟到点时对不上就说明该作废了
+let cupVoiceWarm = [];
+let cupVoiceEnd = null; // 当前这条播完之后要干的事（只有空闲自语用得上）
+
+/* 空闲自语：三组「两句话」，随机抽一组、连着说完 */
+const IDLE_VOICE_GROUPS = [
+  ["assets/audio/voice/ps6_1.mp3", "assets/audio/voice/ps6_2.mp3"],
+  ["assets/audio/voice/ps7_1.mp3", "assets/audio/voice/ps7_2.mp3"],
+  ["assets/audio/voice/ps8_1.mp3", "assets/audio/voice/ps8_2.mp3"],
+];
+const IDLE_GAP_MIN = 10; // 设置里那个间隔的下限（秒）
+const IDLE_GAP_MAX = 180;
+let idleLastGroup = -1;
+let idleVoiceTimer = 0;
+let idleTalking = false; // 空闲自语这一组正在说（用来在关掉开关时当场掐掉）
+
+/* 十条都是小文件（38–104KB）：等页面空下来再拉进缓存，点杯子时还会再催一次 */
+function warmCupVoice() {
+  if (cupVoiceWarm.length) return;
+  const list = [].concat(CUP_VOICE.cheers, CUP_VOICE.drink, ...IDLE_VOICE_GROUPS);
+  cupVoiceWarm = list.map((src) => {
+    const a = new Audio(src);
+    a.preload = "auto";
+    try {
+      a.load();
+    } catch {}
+    return a;
+  });
+}
+
+function cupVoicePick(kind) {
+  const list = CUP_VOICE[kind];
+  if (list.length <= 1) return 0;
+  let i = Math.floor(Math.random() * list.length);
+  if (i === cupVoiceLast[kind]) i = (i + 1) % list.length;
+  cupVoiceLast[kind] = i;
+  return i;
+}
+
+/* 把「播完之后接手」的监听摘干净：pause() 不会触发 ended，
+   留着的话下一次 ended 会把它当成自己那条播完，串到别人身上 */
+function detachCupVoiceEnd() {
+  if (!cupVoiceEnd) return;
+  cupVoiceAudio.removeEventListener("ended", cupVoiceEnd);
+  cupVoiceAudio.removeEventListener("error", cupVoiceEnd);
+  cupVoiceEnd = null;
+  idleTalking = false; // 只有空闲自语会挂「说完接着来」的回调，摘掉就等于这一组被打断了
+}
+
+function cupVoicePlaySrc(src, onEnd) {
+  detachCupVoiceEnd();
+  try {
+    cupVoiceAudio.pause(); // 后到的直接顶掉前一条：「干杯」还没说完也照切
+    cupVoiceAudio.src = src;
+    cupVoiceAudio.currentTime = 0;
+  } catch {}
+  cupVoiceAudio.volume = clamp01(state.voice);
+  if (onEnd) {
+    cupVoiceEnd = onEnd;
+    cupVoiceAudio.addEventListener("ended", cupVoiceEnd);
+    cupVoiceAudio.addEventListener("error", cupVoiceEnd);
+  }
+  const p = cupVoiceAudio.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
+function cupVoicePlay(kind) {
+  const list = CUP_VOICE[kind];
+  if (!list || !list.length) return;
+  if (!state.sound || partyOn || clamp01(state.voice) <= 0) return;
+  if (welcomeGate()) return; // 开场那句还没说完：这两声这次就不喊了
+  cupVoicePlaySrc(list[cupVoicePick(kind)]);
+}
+
+/* 取消一切：正在响的、以及还在排队的延迟声 */
+function cupVoiceStop() {
+  clearTimeout(cupVoiceTimer);
+  cupVoiceTimer = 0;
+  cupVoiceSeq++; // 让已排上的延迟声作废
+  detachCupVoiceEnd();
+  try {
+    cupVoiceAudio.pause();
+  } catch {}
+}
+
+/* 同一时间只响一个：先作废上一条的延迟，再决定是现在出声还是等 delay 毫秒 */
+function cupVoiceSay(kind, delay = 0) {
+  clearTimeout(cupVoiceTimer);
+  cupVoiceTimer = 0;
+  const seq = ++cupVoiceSeq; // 顶掉前面所有没到点的延迟声
+  if (!state.sound || partyOn || clamp01(state.voice) <= 0) return;
+  if (welcomeGate()) return; // 开场那句还没说完：不当场喊，也不排延迟
+  if (delay > 0) {
+    cupVoiceTimer = setTimeout(() => {
+      cupVoiceTimer = 0;
+      if (seq !== cupVoiceSeq) return; // 这中间又被别人顶掉了
+      if (!state.sound || partyOn || clamp01(state.voice) <= 0) return;
+      cupVoicePlay(kind);
+    }, delay);
+    return;
+  }
+  cupVoicePlay(kind);
+}
+
+/* ---------------- 空闲自语 ----------------
+   一段时间没有任何操作（点击 / 按键 / 滚轮 / 触摸），她自己抽一组两句话连着说完；
+   走的是 cupVoiceAudio 这一条通道，所以点干杯、去摸她都会先把这句掐掉，不会两路一起响。 */
+function idleVoiceGapMs() {
+  const v = Number(state.idleGap);
+  const sec = Number.isFinite(v) ? Math.min(IDLE_GAP_MAX, Math.max(IDLE_GAP_MIN, Math.round(v))) : 30;
+  return sec * 1000;
+}
+
+function idleVoiceSchedule() {
+  clearTimeout(idleVoiceTimer);
+  idleVoiceTimer = 0;
+  if (!state.idleVoice) return;
+  idleVoiceTimer = setTimeout(idleVoiceGo, idleVoiceGapMs());
+}
+
+function idleVoiceCanTalk() {
+  return (
+    state.idleVoice &&
+    state.sound &&
+    !partyOn &&
+    clamp01(state.voice) > 0 &&
+    !welcomeGate() && // 开场那句没说完就先憋着
+    document.visibilityState !== "hidden" // 切到后台不开口
+  );
+}
+
+function idleVoiceGo() {
+  idleVoiceTimer = 0;
+  if (!idleVoiceCanTalk()) {
+    idleVoiceSchedule();
+    return;
+  }
+  const groups = IDLE_VOICE_GROUPS;
+  let gi = Math.floor(Math.random() * groups.length);
+  if (groups.length > 1 && gi === idleLastGroup) gi = (gi + 1) % groups.length; // 别连着说同一组
+  idleLastGroup = gi;
+  // 顶掉正在响的那一声（包括还在等延迟的「喝酒」），再把这一组的第一句放出来
+  clearTimeout(cupVoiceTimer);
+  cupVoiceTimer = 0;
+  const seq = ++cupVoiceSeq;
+  idleVoiceStep(groups[gi], 0, seq);
+}
+
+/* 一句说完接着说下一句；中间要是被干杯 / 摸头抢了（seq 变了），剩下的就不说了 */
+function idleVoiceStep(lines, i, seq) {
+  if (seq !== cupVoiceSeq) return;
+  if (!state.sound || partyOn || clamp01(state.voice) <= 0 || !state.idleVoice) {
+    idleTalking = false;
+    idleVoiceSchedule();
+    return;
+  }
+  idleTalking = true;
+  cupVoicePlaySrc(lines[i], () => {
+    if (seq !== cupVoiceSeq) return;
+    if (i + 1 < lines.length) idleVoiceStep(lines, i + 1, seq);
+    else {
+      idleTalking = false;
+      idleVoiceSchedule(); // 一组说完，重新从头数空闲
+    }
+  });
+}
+
+function bindIdleVoice() {
+  // 只要有人碰页面就重新数：故意不挂 mousemove，光标随手一晃不算「操作」
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach((type) =>
+    window.addEventListener(type, idleVoiceSchedule, { passive: true, capture: true })
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") idleVoiceSchedule();
+  });
+  idleVoiceSchedule();
+}
+
+/* ---------------- 字幕 ----------------
+   页面中间那块平时是提示字，谁的人声一响就换成那一句台词（日语原话 + 中文），
+   声音停下再挂半秒才淡出，提示字随之回来。
+   键是 voice 目录里的文件名；这里没写的条目就不显示字幕——宁可不显示，也不放一句错的。 */
+const SUBTITLE = {
+  // 台词以官方对照表（voice-中文名对照.csv）为准，中文照抄官方译文
+  // 开场招呼
+  "DL_HuiLai.mp3": { ja: "ダーリン、お帰り。", zh: "亲爱的，欢迎回来。" },
+  // 摸她的时候（趴着那只 / 站着那只共用）
+  "ps1.mp3": { ja: "わたし、あなたと乾杯できて幸せだよ。", zh: "能和你干杯，我好幸福。" },
+  "ps2.mp3": { ja: "ダーリンはわたしのもの。", zh: "亲爱的是属于我的。" },
+  "ps3.mp3": { ja: "とろけちゃお！", zh: "一起融化吧！" },
+  "ps4.mp3": { ja: "ダーリンが存在してくれて、うれしい。", zh: "亲爱的能够存在于这个世上，我好开心。" },
+  "ps5.mp3": { ja: "ぜ〜んぶ食べちゃいたいくらい大好き。", zh: "喜欢你，喜欢到想把你全～部吃掉。" },
+  // 空闲自语（两句一组）
+  "ps6_1.mp3": { ja: "ダーリン、ダーリン、ダーリン。", zh: "亲爱的，亲爱的，亲爱的。" },
+  "ps6_2.mp3": { ja: "えへへ、ちょっと呼んでみただけ。だ〜いすきだよ。", zh: "欸嘿嘿，只是想叫叫你。最～喜欢你啦。" },
+  "ps7_1.mp3": { ja: "ダーリン、わたし、お酒の悪魔を引退したらどうなるのかな？", zh: "亲爱的，要是我不当酒魔了，会变成什么呢？" },
+  "ps7_2.mp3": { ja: "ただの女の子になっちゃう？　……えへへ、それならダーリンのお嫁さんに就職しようかな！", zh: "变成普通的女孩子？……欸嘿嘿，那我就去应聘当你的新娘吧！" },
+  "ps8_1.mp3": { ja: "わたしの前では、かっこつけなくてもいいんだよ。", zh: "在我面前不用故意耍帅也没关系哦。" },
+  "ps8_2.mp3": { ja: "……かっこよく見えちゃうのは、わたしの都合だから。", zh: "……反正觉得你帅，是我自己的事嘛。" },
+  // 举杯 / 喝酒
+  "ganbei1.mp3": { ja: "乾杯！", zh: "干杯！" },
+  "ganbei2.mp3": { ja: "愛と運命に。", zh: "敬爱情与命运。" },
+  "ganbei3.mp3": { ja: "ダーリンとわたしに。", zh: "敬亲爱的和我。" },
+  "ganbei4.mp3": { ja: "れっつ乾杯！", zh: "来，干杯！" },
+  "ganbei5.mp3": { ja: "さぁ、お飲みなさい。", zh: "来，喝下去吧。" },
+  "yinjiu1.mp3": { ja: "助かる〜！！", zh: "活过来了！！" },
+  "yinjiu2.mp3": { ja: "効く〜！", zh: "带劲〜！" },
+  "yinjiu3.mp3": { ja: "ドキドキするね！", zh: "心跳加速了呢！" },
+  "yinjiu4.mp3": { ja: "染みる〜！", zh: "直沁心底〜！" },
+  // 拉事件面板 / 选定事件
+  "xuanze.mp3": { ja: "ダーリン、選んで。", zh: "选吧，亲爱的。" },
+  "hao1.mp3": { ja: "いいよ。", zh: "好的呀。" },
+  "hao2.mp3": { ja: "これは？", zh: "这个呢？" },
+  "hao3.mp3": { ja: "どうかな？", zh: "怎么样？" },
+  "hao4.mp3": { ja: "ほいほい。", zh: "好的好的。" },
+};
+const SUBTITLE_HOLD = 700; // 声音停下后再挂这么久才淡出
+
+let subOwner = null; // 现在这句字幕是谁的（多个音轨可能抢，别互相收掉）
+let subTimer = 0;
+
+function subtitleShow(a, line) {
+  if (!el.stageSub) return;
+  subOwner = a;
+  clearTimeout(subTimer);
+  subTimer = 0;
+  if (el.stageSubJa) el.stageSubJa.textContent = line.ja || "";
+  if (el.stageSubZh) el.stageSubZh.textContent = line.zh || "";
+  el.stageSub.classList.add("is-on");
+  if (el.stageHint) el.stageHint.classList.add("is-mute");
+}
+
+function subtitleHide(a) {
+  if (!subOwner) return;
+  if (a && a !== subOwner) return; // 说话的是另一个音轨：别把正在显示的字幕收掉
+  clearTimeout(subTimer);
+  subTimer = setTimeout(() => {
+    subTimer = 0;
+    subOwner = null;
+    if (el.stageSub) el.stageSub.classList.remove("is-on");
+    if (el.stageHint) el.stageHint.classList.remove("is-mute");
+  }, SUBTITLE_HOLD);
+}
+
+function subtitleFor(a) {
+  if (!a) return;
+  const key = (a.currentSrc || a.src || "").split("/").pop().split("?")[0];
+  const line = SUBTITLE[key];
+  if (!line) {
+    subtitleHide(a);
+    return;
+  }
+  subtitleShow(a, line);
+}
+
+/* 挂上就不用管了：起播、暂停、播完、出错都自动对字幕 */
+function attachSubtitle(a) {
+  if (!a || a.__subOn) return;
+  a.__subOn = true;
+  a.addEventListener("play", () => subtitleFor(a));
+  a.addEventListener("pause", () => subtitleHide(a));
+  a.addEventListener("ended", () => subtitleHide(a));
+  a.addEventListener("error", () => subtitleHide(a));
+}
+
+// 两条常驻的人声音轨；clone 出来的（开场招呼、界面提示音）在各自播放函数里挂
+attachSubtitle(psAudio);
+attachSubtitle(cupVoiceAudio);
 
 /* ---------------- 粒子特效 ---------------- */
 const PARTICLE_SYMBOLS = ["✦", "💗", "🌸", "✨", "💫", "⭐"];
@@ -858,6 +1329,56 @@ function applyRunnerScale() {
   });
 }
 
+/* 秒数滑条：和 paintVol 一套画法，只是右边显示「30 秒」而不是百分比 */
+function paintSec(input, num, sec) {
+  if (!input) return;
+  const min = Number(input.min) || 0;
+  const max = Number(input.max) || 100;
+  const v = Math.max(min, Math.min(max, Math.round(Number(sec) || min)));
+  const fill = max > min ? ((v - min) / (max - min)) * 100 : 0;
+  input.value = v;
+  input.style.setProperty("--fill", fill.toFixed(2) + "%");
+  input.setAttribute("aria-valuetext", v + " 秒");
+  if (num) num.textContent = v + " 秒";
+}
+
+/* 空闲自语：一个开关 + 一条「多少秒没操作就说一句」的滑条，关掉时滑条变淡点不动 */
+function bindIdleSettings() {
+  if (!el.optIdleVoice) return;
+
+  const sync = () => {
+    if (el.idleWrap) el.idleWrap.classList.toggle("is-off", !state.idleVoice || !state.sound);
+    if (el.idleGap) el.idleGap.disabled = !state.idleVoice;
+  };
+
+  el.optIdleVoice.checked = !!state.idleVoice;
+  if (el.idleGap) paintSec(el.idleGap, el.idleGapNum, state.idleGap);
+  sync();
+
+  el.optIdleVoice.addEventListener("change", () => {
+    state.idleVoice = el.optIdleVoice.checked;
+    saveState();
+    sync();
+    if (state.idleVoice) {
+      idleVoiceSchedule();
+    } else {
+      clearTimeout(idleVoiceTimer); // 关掉就让已经排上的那次作废
+      idleVoiceTimer = 0;
+      if (idleTalking) cupVoiceStop(); // 正说到一半也当场闭麦
+    }
+  });
+
+  if (el.idleGap) {
+    el.idleGap.addEventListener("input", () => {
+      const sec = Number(el.idleGap.value) || 30;
+      paintSec(el.idleGap, el.idleGapNum, sec);
+      state.idleGap = sec;
+      saveState();
+      idleVoiceSchedule(); // 改完按新间隔重新数
+    });
+  }
+}
+
 function bindSettings() {
   el.optSound.checked = state.sound;
   el.optParticles.checked = state.particles;
@@ -870,6 +1391,7 @@ function bindSettings() {
     // 总开关关掉：正在响的一起停，别让音量滑条看起来还能听
     if (!state.sound) {
       stopAllSound();
+      cupVoiceStop(); // 干杯 / 喝酒 / 空闲自语都在这条通道上，一起闭麦
       try {
         specialAudio.pause();
         psAudio.pause();
@@ -878,6 +1400,7 @@ function bindSettings() {
       playSound("common"); // 打开时先试听一下
     }
     if (el.vols) el.vols.classList.toggle("is-off", !state.sound);
+    if (el.idleWrap) el.idleWrap.classList.toggle("is-off", !state.sound || !state.idleVoice);
   });
 
   el.optParticles.addEventListener("change", () => {
@@ -933,6 +1456,8 @@ function bindSettings() {
     });
   });
 
+  bindIdleSettings();
+
   el.btnReset.addEventListener("click", () => {
     if (!window.confirm(`确定要把 ${state.count.toLocaleString("zh-CN")} 次的记录清零吗？`)) return;
     state.count = 0;
@@ -967,8 +1492,10 @@ let cornerTimer = null;
 let cornerShowingPet = false; // 现在贴的是不是被摸专属那套
 
 // 把某一套序列图贴到两层上，并让两层从第 1 帧重新同步播
-function cornerApply(set) {
+function cornerPaint(set) {
   const layers = [el.cornerGif, el.cornerFront];
+  // 正跑着眨眼就先摘掉：换图和「动画重置回第 1 帧」撞在同一帧会顿一下
+  layers.forEach((node) => node.classList.remove("is-blinking"));
   el.cornerGif.style.backgroundImage = `url("${set.back}")`;
   el.cornerFront.style.backgroundImage = `url("${set.front}")`;
   layers.forEach((node) => {
@@ -977,6 +1504,57 @@ function cornerApply(set) {
   layers.forEach((node) => {
     void node.offsetWidth;
     node.style.animation = "";
+  });
+}
+
+/* 切图之前必须先把新图解码完。手机上一张 7392×365 的图，光进 HTTP 缓存不够，
+   decode 要几十到上百毫秒；直接改 background-image 的话那一瞬间浏览器还没解码好，
+   她会空一下（就是「切图时闪一下」）。这里把每个 src 的 decode 存成 Promise，
+   同一个文件只解码一次，切图时等它 resolve 再贴 —— 贴上去的那一帧图已经在手里了。 */
+const cornerDecoded = new Map(); // src -> Promise（resolve 时这张图可以直接上屏）
+// 解码好的图要留着引用：一旦被回收，下次贴同一个 URL 又要重新解码，那一帧还是会空
+const cornerHeld = new Map();
+
+function cornerDecode(src) {
+  const hit = cornerDecoded.get(src);
+  if (hit) return hit;
+
+  // 先等真的下载完（load），再 decode。只调 decode() 的话，图还在路上它就会立刻 reject，
+  // 那等于在一张还没到的图上切，画面上她直接空掉（网慢能空一两秒，网快就是「闪一下」）。
+  // 下载中途断了（手机切网、请求被掐）也不许放行 —— 重新拉一次，免得在空图上切。
+  const p = new Promise((res) => {
+    let tries = 0;
+    const start = () => {
+      const im = new Image();
+      im.decoding = "async";
+      im.addEventListener("load", () => {
+        cornerHeld.set(src, im);
+        im.decode ? im.decode().then(res, res) : res();
+      }, { once: true });
+      im.addEventListener("error", () => {
+        tries += 1;
+        if (tries < 4) setTimeout(start, 300 * tries);
+        else {
+          cornerDecoded.delete(src); // 彻底失败就别留着这个坏 Promise，下次重来
+          res();
+        }
+      }, { once: true });
+      im.src = src;
+    };
+    start();
+  });
+
+  cornerDecoded.set(src, p);
+  return p;
+}
+
+let cornerApplyToken = 0;
+
+function cornerApply(set) {
+  const token = ++cornerApplyToken;
+  Promise.all([cornerDecode(set.back), cornerDecode(set.front)]).then(() => {
+    if (token !== cornerApplyToken) return; // 等的时候又切了别的，别把旧那套贴回去
+    cornerPaint(set);
   });
 }
 
@@ -1067,11 +1645,7 @@ function startCorner() {
 
   const warm = (set) => {
     if (!set) return;
-    [set.back, set.front].forEach((src) => {
-      const im = new Image();
-      im.decoding = "async";
-      im.src = src;
-    });
+    [set.back, set.front].forEach((src) => cornerDecode(src));
   };
 
   const firstIdx = Math.floor(Math.random() * CORNER_FRAMES.length);
@@ -1088,9 +1662,7 @@ function startCorner() {
 
   // 变身后要用的那张 141KB：闲下来先拉到缓存，真变身时才不会白一下
   idle(() => {
-    const im = new Image();
-    im.decoding = "async";
-    im.src = "assets/img/corner-c07.png";
+    cornerDecode("assets/img/corner-c07.png");
   });
 
 
@@ -1439,6 +2011,11 @@ const BGM_ERR_MSG = "音乐没加载出来，看看 assets/audio/bgm/ 里的文�
 
 // 这一首一响，页面就进「派对模式」：跑道上那群一直 Q 弹拉大（不管有没有人摸），
 // 右下角那只只换形态不蹦。一直持续到这首放完（或关掉音乐）。
+// 换过音频文件就改这个版本号，逼浏览器重新拉一遍。
+// 只加在真正播放的地址上，常量本身不带参数——末尾的 bgmTrack() 比对用的是干净路径。
+const BGM_VER = "?v=2";
+const bgmSrc = (track) => track + BGM_VER;
+
 const BGM_PARTY = "assets/audio/bgm/08-friends-wine.mp3";
 
 // 这一首一响就整页飘雪，放到别的歌雪就停
@@ -1610,7 +2187,7 @@ function playEvent(ev) {
   bgmOn = true;
   bgmFailStreak = 0;
   bgmAudio.loop = true; // 事件曲循环放到手动关掉，免得特效自己断
-  bgmAudio.src = ev.track;
+  bgmAudio.src = bgmSrc(ev.track);
   bgmSetUi(true);
   paintEventUi();
   syncParty();
@@ -1794,6 +2371,40 @@ function bindEvents() {
   // 音效立刻预热（很小），手套图晚两秒再取
   warmSnapAudio();
   window.setTimeout(warmSnapImage, 2600);
+}
+
+/* 手机上五个小按钮收进一个「菜单」，点开才往上展开；桌面端这层是透明的，什么也不做 */
+function bindDockMenu() {
+  const dock = el.dock;
+  const more = el.dockMore;
+  if (!dock || !more) return;
+
+  const isOpen = () => dock.classList.contains("is-open");
+  const setOpen = (open) => {
+    dock.classList.toggle("is-open", open);
+    more.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(!isOpen());
+  });
+
+  // 点掉列表里某一项就顺手收起；「事件」除外，它的两个选项就是往上弹的子菜单
+  dock.addEventListener("click", (e) => {
+    if (!isOpen()) return;
+    if (!e.target.closest(".dock__btn")) return;
+    if (e.target.closest(".dock-event") || e.target.closest(".dock__more")) return;
+    setOpen(false);
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (isOpen() && !dock.contains(e.target)) setOpen(false);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isOpen()) setOpen(false);
+  });
 }
 
 function bindBgm() {
@@ -2075,6 +2686,346 @@ function bindFullscreen() {
   sync();
 }
 
+/* ---------------- 柜台上的杯子：重调 / 干杯 ----------------
+   五段动作离线抠白底后拼成一张 12 列 × 5 行的图集：举杯 2.0s → 喝酒 3.58s →
+   醉（原片只有 0.54s，循环演满 3 秒）→ 闭眼笑一小段（A05 前 3 帧，1.0s）→
+   眨眼睁开（借用待机段末尾那几帧，0.25s）→ 待机（一直循环）。
+   相邻两段都是靠着接的：醉完那帧是闭眼笑，A05 也是闭眼笑，再顺着眨眼帧把眼睛睁开，
+   不会从「闭眼」一下跳到「睁眼」。
+   格子 511×360，内容 340 高、上下各留 10px 透明间隔：这样 background-position
+   就算因为缩放差半个像素，漏出来的也是空白，不会把上一行的帧串进来。 */
+const CUP_ANIM = {
+  src: "assets/img/cup-anim.webp?v=4",
+  fw: 511, fh: 360, cols: 12,
+  segs: {
+    cheers: { start: 0, durs: [130, 120, 80, 130, 80, 90, 80, 120, 130, 80, 960] },
+    drink: { start: 11, durs: [80, 130, 120, 130, 120, 130, 170, 80, 500, 80, 90, 40, 40, 80, 90, 160, 170, 80, 130, 80, 1080] },
+    drunk: { start: 32, durs: [80, 90, 80, 130, 80, 80] },
+    a05: { start: 38, durs: [330, 340, 330] },
+    // 从「闭眼笑」睁眼进待机，只走 51(闭) → 52(半睁) → 44(全睁)。
+    // 49/50 这两帧本来是睁着的（素材里眨眼的位置是 51 闭、52 半睁），
+    // 过渡要是从 49 开始，就成了「闭→猛地睁开→又眨一下」，看着像抽搐。
+    blinkIn: { start: 51, durs: [100, 120] },
+    // 待机里偶尔眨一下走完整一轮：48(睁) → 49/50(眼睑合上) → 51(闭) → 52(半睁) → 44(睁)。
+    // 这一段是素材原来的连续帧，接回去不会有位移跳。
+    blink: { start: 49, durs: [80, 80, 90, 80] },
+    // 待机只循环「睁眼呼吸」这 5 帧，眨眼不放在循环里——否则每 1.68 秒就眨一次，
+    // 眨眼改由 tick 自己按 CUP_BLINK_FIRST / CUP_BLINK_GAP 的间隔插进来。
+    standby: { start: 44, durs: [330, 340, 330, 330, 340] },
+  },
+};
+const CUP_DRUNK_MS = 3000;   // 醉酒态固定演 3 秒，之后笑一小段、眨个眼再进待机
+const CUP_BLINK_FIRST = [8000, 14000];  // 刚进待机多久眨第一下（别刚睁眼就又眨）
+const CUP_BLINK_GAP = [6000, 12000];    // 之后两次眨眼之间隔多久
+const CUP_PET_LAG = 1200;    // 被摸时从「愣住」切到「开心」的那一下
+
+let cupImg = null;
+let cupRaf = 0;
+let cupPhase = "";           // cheers / drink / drunk / a05 / blink / standby，只有 drunk 和 standby 能摸
+let cupCellW = 1;            // 单格显示宽高，取整到像素
+let cupCellH = 1;
+
+function cupImage() {
+  if (!cupImg) {
+    cupImg = new Image();
+    cupImg.src = CUP_ANIM.src;
+  }
+  return cupImg;
+}
+
+/* 元素宽度决定缩放；单格位移取整，配合图集里的透明间隔双保险 */
+function syncCupScale() {
+  const node = el.cupAnim;
+  if (!node) return;
+  const w = node.clientWidth || node.getBoundingClientRect().width;
+  if (!w) return;
+  const s = w / CUP_ANIM.fw;
+  cupCellW = Math.max(1, Math.ceil(CUP_ANIM.fw * s));
+  cupCellH = Math.max(1, Math.ceil(CUP_ANIM.fh * s));
+  const last = Object.values(CUP_ANIM.segs).reduce((m, v) => Math.max(m, v.start + v.durs.length), 0);
+  const rows = Math.ceil(last / CUP_ANIM.cols);
+  node.style.backgroundSize = `${CUP_ANIM.cols * cupCellW}px ${rows * cupCellH}px`;
+}
+
+function setCupFrame(index) {
+  const node = el.cupAnim;
+  if (!node) return;
+  const col = index % CUP_ANIM.cols;
+  const row = Math.floor(index / CUP_ANIM.cols);
+  node.style.backgroundPosition = `${-col * cupCellW}px ${-row * cupCellH}px`;
+}
+
+function cupTimeline(key) {
+  const seg = CUP_ANIM.segs[key];
+  return seg.durs.map((dur, i) => ({ frame: seg.start + i, dur }));
+}
+
+const cupTotal = (list) => list.reduce((s, f) => s + f.dur, 0);
+
+function cupFrameAt(list, t) {
+  let acc = 0;
+  for (const f of list) {
+    acc += f.dur;
+    if (t < acc) return f.frame;
+  }
+  return list[list.length - 1].frame;
+}
+
+async function playCupRoutine() {
+  const node = el.cupAnim;
+  if (!node) return;
+
+  const img = cupImage();
+  if (!img.complete && typeof img.decode === "function") {
+    try {
+      await img.decode();
+    } catch {
+      /* 解码失败也继续，顶多第一帧空一下 */
+    }
+  }
+  node.style.backgroundImage = `url("${CUP_ANIM.src}")`;
+  cupPetReset(); // 上一次摸到一半又点了干杯的话，先把表情和手套收干净
+  cupPhase = ""; // 从头数：tick 第一帧看到 phase 变了，就把「干杯」那声喊出来
+  cupVoiceStop(); // 上一轮可能还挂着没到点的延迟声，先清掉
+  document.body.classList.add("is-cup-standing");
+  syncCupScale(); // 先挂上 class 量宽度，display:none 时量不到
+
+  const cheers = cupTimeline("cheers");
+  const drink = cupTimeline("drink");
+  const drunk = cupTimeline("drunk");
+  const a05 = cupTimeline("a05");
+  const blinkIn = cupTimeline("blinkIn");
+  const blink = cupTimeline("blink");
+  const standby = cupTimeline("standby");
+  const tCheers = cupTotal(cheers);
+  const tDrink = cupTotal(drink);
+  const tDrunk = cupTotal(drunk) || 1;
+  const tA05 = cupTotal(a05) || 1;
+  const tBlinkIn = cupTotal(blinkIn) || 1;
+  const tBlink = cupTotal(blink) || 1;
+  const tStandby = cupTotal(standby) || 1;
+  const tDrunkEnd = tCheers + tDrink + CUP_DRUNK_MS;
+  const tA05End = tDrunkEnd + tA05;
+  const tBlinkEnd = tA05End + tBlinkIn;
+
+  if (cupRaf) cancelAnimationFrame(cupRaf);
+  const t0 = performance.now();
+  let lastFrame = -1;
+  // 待机里那一下眨眼要单独排期，不跟着呼吸循环走
+  let nextBlinkAt = tBlinkEnd + CUP_BLINK_FIRST[0] + Math.random() * (CUP_BLINK_FIRST[1] - CUP_BLINK_FIRST[0]);
+
+  const tick = (now) => {
+    const t = now - t0;
+    let frame;
+    if (t < tCheers) {
+      if (cupPhase !== "cheers") {
+        cupPhase = "cheers";
+        cupVoiceSay("cheers"); // 一举杯就喊一声「干杯」
+      }
+      frame = cupFrameAt(cheers, t);
+    } else if (t < tCheers + tDrink) {
+      if (cupPhase !== "drink") {
+        cupPhase = "drink";
+        cupVoiceSay("drink", CUP_VOICE_DELAY_DRINK); // 进喝酒段过 1 秒再喊一声
+      }
+      frame = cupFrameAt(drink, t - tCheers);
+    } else if (t < tDrunkEnd) {
+      cupPhase = "drunk";
+      frame = cupFrameAt(drunk, (t - tCheers - tDrink) % tDrunk);
+    } else if (t < tA05End) {
+      cupPhase = "a05"; // 醉完先笑一小段
+      frame = cupFrameAt(a05, t - tDrunkEnd);
+    } else if (t < tBlinkEnd) {
+      cupPhase = "blink"; // 顺着眨眼把眼睛睁开，再进待机
+      frame = cupFrameAt(blinkIn, t - tA05End);
+    } else {
+      cupPhase = "standby"; // 眨眼也算待机（这儿按下去照样能摸）
+      if (t >= nextBlinkAt && t < nextBlinkAt + tBlink) {
+        frame = cupFrameAt(blink, t - nextBlinkAt); // 偶尔眨一下，不打断呼吸太久
+      } else {
+        if (t >= nextBlinkAt + tBlink) {
+          // 这一下眨完了，把下一次排到 6–12 秒后
+          const gap = CUP_BLINK_GAP[1] - CUP_BLINK_GAP[0];
+          nextBlinkAt = t + CUP_BLINK_GAP[0] + Math.random() * gap;
+        }
+        frame = cupFrameAt(standby, (t - tBlinkEnd) % tStandby);
+      }
+    }
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      setCupFrame(frame);
+    }
+    cupRaf = requestAnimationFrame(tick);
+  };
+  cupRaf = requestAnimationFrame(tick);
+}
+
+function stopCupRoutine() {
+  if (cupRaf) {
+    cancelAnimationFrame(cupRaf);
+    cupRaf = 0;
+  }
+  cupPhase = "";
+  cupVoiceStop(); // 「干杯 / 喝酒」那两声也别在收回去之后还在响，还没到点的延迟声一并作废
+  cupPetReset(); // 摸到一半被「重调」拉走的话，手套和表情一起收干净
+  document.body.classList.remove("is-cup-standing");
+  if (el.cupAnim) {
+    el.cupAnim.style.backgroundImage = "";
+    el.cupAnim.style.backgroundPosition = "0 0";
+  }
+}
+
+/* 桌上的杯子：点一下弹出「重调 / 干杯」，重调 = 回到趴着的初始态 */
+function bindCupMenu() {
+  const cup = el.deskCup;
+  const menu = el.cupMenu;
+  if (!cup || !menu) return;
+
+  const isOpen = () => menu.classList.contains("is-open");
+  const setOpen = (open) => {
+    menu.classList.toggle("is-open", open);
+    cup.classList.toggle("is-open", open);
+    cup.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      cupImage(); // 打开菜单就开始拉图集，点干杯时不用等
+      warmCupPet(); // 被摸那两张也一起解码好
+      warmCupVoice(); // 「干杯 / 喝酒」那十条语音也先拉进缓存
+    }
+  };
+
+  cup.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(!isOpen());
+  });
+
+  menu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-cup]");
+    if (!item) return;
+    e.stopPropagation();
+    setOpen(false);
+    if (item.dataset.cup === "cheers") {
+      playCupRoutine();
+    } else {
+      stopCupRoutine();
+      toast("重新趴回柜台后面了");
+    }
+  });
+
+  document.addEventListener("click", () => {
+    if (isOpen()) setOpen(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isOpen()) setOpen(false);
+  });
+
+  window.addEventListener("resize", () => {
+    if (document.body.classList.contains("is-cup-standing")) syncCupScale();
+  });
+}
+
+/* ---------------- 站着那只也能摸 ----------------
+   按住她：手套从上面下来、她先切成「被摸到愣住」，1.2 秒后换成「开心笑」，
+   松手 460ms 后软着回到待机。节拍、随机语音、最短按住时长都沿用趴着那只那套
+   （PET_MIN / PET_LOOP / cornerPet），只有「换神情」这块不同——她本身在播图集，
+   换的是盖在盒子上那层（CSS 里的 .corner-anim::after）。
+   待机和醉酒两段都能摸；举杯 / 喝酒演到一半按下去不打断她（醉酒那 3 秒照走，
+   时间到了自己接待机，摸头不受影响）。 */
+const CUP_PET_PHASES = ["drunk", "standby"]; // 哪几段允许摸
+let cupPetOn = false;
+let cupPetAt = 0;
+let cupPetLagTimer = 0;
+let cupPetReleaseTimer = 0;
+
+/* on = 戴上「被摸」那层；off 连「开心」那张一起收掉 */
+function cupPetPaint(on) {
+  const node = el.cupAnim;
+  if (!node) return;
+  node.classList.toggle("is-pet-lag", on);
+  if (!on) node.classList.remove("is-pet-happy");
+}
+
+/* 立刻收干净，不走保底时长（「重调」或者重开干杯时用） */
+function cupPetReset() {
+  cupPetOn = false;
+  clearTimeout(cupPetLagTimer);
+  clearTimeout(cupPetReleaseTimer);
+  cupPetLagTimer = 0;
+  cupPetReleaseTimer = 0;
+  cupPetPaint(false);
+  if (el.cupAnim) el.cupAnim.classList.remove("is-squish", "is-settle");
+  if (el.cornerGlove) el.cornerGlove.classList.remove("is-on");
+}
+
+function startCupPet() {
+  if (cupPetOn || CUP_PET_PHASES.indexOf(cupPhase) < 0) return;
+  const node = el.cupAnim;
+  if (!node) return;
+  cupPetOn = true;
+  cupPetAt = Date.now();
+  clearTimeout(cupPetReleaseTimer);
+  if (el.cornerGlove) el.cornerGlove.classList.add("is-on");
+  cupPetPaint(true);
+  node.classList.remove("is-settle");
+  node.classList.add("is-squish");
+  cupVoiceStop(); // 语音同一时间只响一个：她开口就把「喝酒」那声剩下的掐掉
+  cornerVoice(); // 和趴着那只一样：只有声音，没有字幕
+  clearTimeout(cupPetLagTimer);
+  cupPetLagTimer = setTimeout(() => {
+    if (!cupPetOn) return;
+    node.classList.remove("is-pet-lag");
+    node.classList.add("is-pet-happy");
+  }, CUP_PET_LAG);
+}
+
+function stopCupPet(force) {
+  if (!cupPetOn) return;
+  cupPetOn = false;
+  clearTimeout(cupPetLagTimer);
+  const rest = force ? 0 : Math.max(0, PET_MIN - (Date.now() - cupPetAt));
+  clearTimeout(cupPetReleaseTimer);
+  cupPetReleaseTimer = setTimeout(() => {
+    if (cupPetOn) return; // 这中间又按住了
+    const node = el.cupAnim;
+    if (el.cornerGlove) el.cornerGlove.classList.remove("is-on");
+    cupPetPaint(false);
+    if (!node) return;
+    node.classList.remove("is-squish");
+    node.classList.add("is-settle");
+    setTimeout(() => node.classList.remove("is-settle"), 340);
+  }, rest);
+}
+
+/* 把两张「被摸」的图提前解码好。光 new Image() 只是下载，真正解码是第一次上屏那一下；
+   要是那一刻正好被别的事占着（比如开场那句语音在解码），就会先空一帧再出来。
+   decode() 把这一步提前做掉，摸的时候直接能画。 */
+let cupPetWarm = [];
+
+function warmCupPet() {
+  if (cupPetWarm.length) return;
+  cupPetWarm = ["14", "15"].map((k) => {
+    const img = new Image();
+    // 版本号跟 style.css 里那两处保持一致（?v=2），不然同一张图会被当成两个文件各下一遍
+    img.src = `assets/img/cup-pet-${k}.webp?v=2`;
+    if (typeof img.decode === "function") img.decode().catch(() => {});
+    return img;
+  });
+}
+
+function bindCupPet() {
+  const node = el.cupAnim;
+  if (!node || !el.cornerGlove) return;
+
+  warmCupPet();
+
+  node.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    startCupPet();
+  });
+  node.addEventListener("pointerleave", () => stopCupPet());
+  node.addEventListener("pointercancel", () => stopCupPet(true));
+  window.addEventListener("pointerup", () => stopCupPet());
+}
+
 /* ---------------- 启动 ---------------- */
 function init() {
   document.querySelectorAll("[data-site-name]").forEach((node) => {
@@ -2109,10 +3060,12 @@ function init() {
   window.addEventListener("pointercancel", releaseRunnerPress);
 
   bindSettings();
+  bindIdleVoice(); // 空闲自语：没人碰页面就自己说一小段
   bindGuest();
   bindAuto();
   bindBgm();
   bindEvents();
+  bindDockMenu();
   buildSnow();
   bindTheme();
   vizBuild();
@@ -2121,9 +3074,669 @@ function init() {
   resetIdle();
   startCorner();
   bindCornerPet();
+  bindCupMenu();
+  bindCupPet();
+
+  // 招呼那句不在这儿播了：等开屏「烧穿黑纸」进站那一刻再开口（见 initIntro 的 finish）
+
+  // 干杯那十条语音不用一进来就抢带宽：等页面空下来再拉
+  if (window.requestIdleCallback) {
+    window.requestIdleCallback(() => warmCupVoice(), { timeout: 4000 });
+  } else {
+    setTimeout(warmCupVoice, 2500);
+  }
 }
 
 init();
+
+/* ========== 开屏：七团魂火依次亮起，然后「烧穿黑纸」进站 ==========
+   全部画在一张全屏 canvas 上，不碰页面本身：
+   1) 底色刷黑，七团魂火从左到右依次点亮（每团先有暗剪影，点亮时过曝一下、带光晕）；
+   2) 全亮后停一下，火种落在屏幕下方正中，一条**不规则**的火线往上、往四周扩散；
+   3) 烧过的像素 alpha 直接归 0，底下的站就露出来了 —— 所以是「烧纸进网站」；
+      火线内侧白热、外侧橙红，再往外一圈被烤焦发黑，边缘还会飘火星子。
+   轻点 / 按任意键 / 滚一下都能跳过；系统里开了「减少动态效果」的人不播，直接进站。 */
+const INTRO_SPIRIT_SRC = [
+  "assets/img/spirits/spirit-1.webp",
+  "assets/img/spirits/spirit-2.webp",
+  "assets/img/spirits/spirit-3.webp",
+  "assets/img/spirits/spirit-4.webp",
+  "assets/img/spirits/spirit-5.webp",
+  "assets/img/spirits/spirit-6.webp",
+  "assets/img/spirits/spirit-7.webp",
+];
+
+const INTRO_T = {
+  first: 260, // 第一团什么时候点着
+  gap: 240,   // 相邻两团隔多久点着
+  lit: 320,   // 一团从暗到全亮用多久
+  hold: 480,  // 全亮之后停多久再开烧
+  burn: 1400, // 把整张纸烧穿用多久
+};
+
+function initIntro() {
+  const cv = document.getElementById("introFx");
+  const skipHint = document.getElementById("introSkip");
+  // 告诉 index.html 里那段「极早兜底」：开屏已经由这里接管了，你的监听可以退休
+  window.__introReady = true;
+  if (!cv) {
+    armWelcome(); // 没有开屏就直接进站，招呼照旧
+    return;
+  }
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    cv.remove();
+    if (skipHint) skipHint.remove();
+    armWelcome(); // 不看开屏的人也别少了这句
+    return;
+  }
+
+  // willReadFrequently：这块 canvas 一开烧就要 getImageData 读整屏，走 CPU 后端读回快得多，
+  // 不然某些显卡上点击到第一帧火之间会卡半秒，看着像「点了没反应」
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  const count = INTRO_SPIRIT_SRC.length;
+  document.body.classList.add("intro-lock");
+
+  // 手势监听要在这里就挂上：七张魂图加载完才算 kick，可用户可能一进页面就点，
+  // 那时候还没人接手势，就会「点了完全没反应」。所以先挂监听、先能跳过，再慢慢加载。
+  window.addEventListener("pointerdown", onTap, true);
+  window.addEventListener("pointerup", onTap, true);
+  window.addEventListener("click", onTap, true);
+  window.addEventListener("keydown", onTap, true);
+  window.addEventListener("wheel", onTap, { capture: true, passive: true });
+  window.addEventListener("touchstart", onTap, { capture: true, passive: true });
+
+  /* 七团魂火用 DOM 的 <img>，不画进 canvas —— 这是踩过的大坑：
+     file:// 直接双击打开时，canvas 里 drawImage 本地图片会把画布「污染」，
+     之后 getImageData 直接抛 SecurityError，烧纸永远不开始，表现就是「点哪里都没反应」。
+     用 DOM 图片 + canvas 只画纯色黑纸，画布永远是干净的，本地双击也能正常烧。 */
+  const wrap = document.createElement("div");
+  wrap.className = "intro-spirits";
+  wrap.setAttribute("aria-hidden", "true");
+  const imgs = INTRO_SPIRIT_SRC.map((src, i) => {
+    const im = document.createElement("img");
+    im.src = src;
+    im.alt = "";
+    im.draggable = false;
+    im.style.opacity = "0";
+    im.dataset.idx = String(i);
+    wrap.appendChild(im);
+    return im;
+  });
+  document.body.appendChild(wrap);
+
+  let W = 0, H = 0, size = 0;
+  let pos = []; // 每团火的中心点（桌面一排、手机两行，都是索引 → 左到右）
+  let origin = { x: 0, y: 0 };
+  let maxR = 0;
+
+  let startAt = 0, burnAt = 0, lastBurn = 0;
+  let thr = null, srcPix = null, dstImg = null, N = 0;
+  let embers = [];
+  let raf = 0, done = false, started = false;
+  let phase = "lit"; // lit 亮起中 → wait 等点击 → burn 烧纸中
+  let waitTimer = 0, hintTimer = 0;
+  const WAIT_MS = 8000; // 全亮后最多等这么久，没人点就自己烧，别把人卡在黑屏上
+
+  /* ---------- 布局 ---------- */
+  function layout() {
+    // 像素别开太大：烧纸是逐像素算的，1600×1000 已经够糊弄眼睛，再大就白烧 CPU
+    W = cv.width = Math.max(320, Math.min(1600, Math.round(innerWidth)));
+    H = cv.height = Math.max(320, Math.min(1000, Math.round(innerHeight)));
+    const CW = Math.max(320, innerWidth);   // 七团按 CSS 像素排，才和页面对得上
+    const CH = Math.max(320, innerHeight);
+
+    const pad = CW * 0.045;
+    const k = 0.86; // 图宽占格位的比例
+    pos = [];
+
+    if (CW < 620) {
+      // 手机竖屏：七团挤成一条太小，改成两行（上 4 下 3），还是从左到右点
+      const slot = (CW - pad * 2) / (4 - 1 + k);
+      let s = slot * k;
+      const cap = CH * 0.16;
+      if (s > cap) s = cap;
+      size = s;
+      const step = size / k;
+      const yTop = CH * 0.4;
+      const yLow = yTop + size * 0.98;
+      for (let r = 0; r < 2; r++) {
+        const n = r === 0 ? 4 : 3;
+        const rowW = step * (n - 1) + size;
+        const x0 = (CW - rowW) / 2;
+        for (let j = 0; j < n; j++) pos.push({ x: x0 + size / 2 + step * j, y: r === 0 ? yTop : yLow });
+      }
+    } else {
+      // 桌面：一排七个
+      const slot = (CW - pad * 2) / (count - 1 + k);
+      let s = slot * k;
+      const cap = CH * 0.26;
+      if (s > cap) s = cap;
+      size = s;
+      const step = size / k;
+      const totalW = step * (count - 1) + size;
+      const x0 = (CW - totalW) / 2;
+      const cy = CH * 0.47;
+      for (let i = 0; i < count; i++) pos.push({ x: x0 + size / 2 + step * i, y: cy });
+    }
+    place();
+
+    origin = { x: W / 2, y: H * 1.06 }; // 火种在屏幕底下正中，往上烧
+    maxR = Math.hypot(W / 2, H * 1.06) + 90;
+    thr = null; // 尺寸变了，距离阈值要重算
+    noiseOff = null; // 噪声也跟着像素网格走，一起丢掉重烤
+    srcPix = null;
+    dstImg = null;
+  }
+
+  // 把七团摆到算好的位置上（CSS 像素）
+  function place() {
+    for (let i = 0; i < count; i++) {
+      const el = imgs[i];
+      const pt = pos[i];
+      if (!el || !pt) continue;
+      el.style.width = size + "px";
+      el.style.height = size + "px";
+      el.style.left = pt.x - size / 2 + "px";
+      el.style.top = pt.y - size / 2 + "px";
+    }
+  }
+
+  // 第 t 毫秒应该长什么样：没点着是暗剪影，点着靠透明度 + 一次小弹跳亮起来
+  function pose(t) {
+    for (let i = 0; i < count; i++) {
+      const el = imgs[i];
+      if (!el || el.dataset.out === "1") continue;
+      const p0 = INTRO_T.first + i * INTRO_T.gap;
+      const k = Math.max(0, Math.min(1, (t - p0) / INTRO_T.lit));
+      const e = 1 - Math.pow(1 - k, 3); // easeOutCubic
+      const back = 1 + 2.70158 * Math.pow(k - 1, 3) + 1.70158 * Math.pow(k - 1, 2);
+      el.style.opacity = (0.16 + 0.84 * e).toFixed(3);
+      el.style.filter = "brightness(" + (0.4 + 0.6 * e).toFixed(3) + ")";
+      el.style.transform = "scale(" + (0.84 + 0.16 * back).toFixed(4) + ")";
+    }
+  }
+
+  // 火线扫到这团了就把它掐掉（七团在 canvas 上面，不掐会浮在洞口上）
+  function burnSpirits(R) {
+    const CW = Math.max(320, innerWidth);
+    const CH = Math.max(320, innerHeight);
+    for (let i = 0; i < count; i++) {
+      const el = imgs[i];
+      const pt = pos[i];
+      if (!el || !pt || el.dataset.out === "1") continue;
+      const d = Math.hypot(pt.x * (W / CW) - origin.x, pt.y * (H / CH) - origin.y);
+      // +40 是焦黑带的宽度：火还没真烧到，但已经把魂烤得发黑了，这时候就该淡掉
+      if (R + 40 > d) {
+        el.dataset.out = "1";
+        // 硬切，别淡出：淡出那 0.16 秒它会变成一片半透明剪影贴在洞口上，像贴纸
+        el.style.opacity = "0";
+        el.style.filter = "none";
+      }
+    }
+  }
+
+  // 黑纸本身：canvas 里只有这一层纯色，不画任何图片，所以画布永远是干净的
+  function paintPaper() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    ctx.filter = "none";
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  /* ---------- 亮起 ---------- */
+  /* ---------- 亮起 ---------- */
+  // 七团是 DOM 图片，这里只负责「黑纸」这一层；七团自己的样子交给 pose()
+  function paint(t) {
+    paintPaper();
+    pose(t);
+  }
+
+  /* ---------- 烧纸 ---------- */
+  // 便宜的值噪声：给火线加不规则边，别是标准圆
+  function hash2(x, y) {
+    let h = x * 374761393 + y * 668265263;
+    h = (h ^ (h >>> 13)) * 1274126177;
+    return ((h ^ (h >>> 16)) & 0x7fffffff) / 0x7fffffff;
+  }
+
+  function vnoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+    return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+  }
+
+  // 每个像素「离火种多远 + 一点噪声偏移」，预先算一遍，烧的时候只做减法
+  //
+  // 噪声和火种位置无关，kick 的时候就烤好（noiseOff）；点下去那一刻只补一遍「距离」，
+  // 别在鼠标松开的位置做两次噪声 → 点击手感才跟得上。
+  let noiseOff = null;
+
+  function buildNoise() {
+    if (!W || !H) return;
+    if (noiseOff && noiseOff.length === W * H) return;
+    const arr = new Float32Array(W * H);
+    let p = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++, p++) {
+        const n1 = vnoise(x * 0.0105, y * 0.0105);
+        const n2 = vnoise(x * 0.052, y * 0.052);
+        arr[p] = (n1 - 0.5) * 54 + (n2 - 0.5) * 16;
+      }
+    }
+    noiseOff = arr;
+  }
+
+  function buildThreshold() {
+    if (!W || !H) return;
+    if (!noiseOff || noiseOff.length !== W * H) buildNoise();
+    const arr = new Float32Array(W * H);
+    const ox = origin.x, oy = origin.y;
+    let p = 0;
+    for (let y = 0; y < H; y++) {
+      const dy = y - oy;
+      const dy2 = dy * dy;
+      for (let x = 0; x < W; x++, p++) {
+        const dx = x - ox;
+        arr[p] = Math.sqrt(dx * dx + dy2) + noiseOff[p];
+      }
+    }
+    thr = arr;
+  }
+
+  /* ---------------- 火焰音效（现场合成，不占素材体积） ----------------
+     白噪声 + 低通包络 = 「呼」的一声；再垫一层带通噪声当持续的火苗，
+     零碎几个高通短脉冲当噼啪。全部靠 Web Audio 算，不加载任何音频文件。
+     没有用户手势时（比如 8 秒兜底自动烧）浏览器不给放，静音跳过，不报错。 */
+  let AC = null, noiseBuf = null, burnSfx = null, lastTapAt = 0;
+
+  function audioCtx() {
+    if (!AC) {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return null;
+      try {
+        AC = new C();
+      } catch (err) {
+        return null;
+      }
+    }
+    if (AC.state === "suspended") AC.resume().catch(() => {});
+    return AC;
+  }
+
+  function noiseBuffer(ac) {
+    if (noiseBuf && noiseBuf.sampleRate === ac.sampleRate) return noiseBuf;
+    const len = Math.floor(ac.sampleRate * 2);
+    const b = ac.createBuffer(1, len, ac.sampleRate);
+    const d = b.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      last = last * 0.3 + w * 0.7; // 稍微棕化：低频更厚，少一点电流似的「嘶」
+      d[i] = last;
+    }
+    noiseBuf = b;
+    return b;
+  }
+
+  // 点火：一声从亮到闷的「呼——」，尾巴拉一条长的淡出，慢慢没下去
+  function sfxIgnite() {
+    const ac = audioCtx();
+    if (!ac) return;
+    const t = ac.currentTime;
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuffer(ac);
+    const lp = ac.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(1900, t);
+    lp.frequency.exponentialRampToValueAtTime(300, t + 0.55);
+    lp.frequency.exponentialRampToValueAtTime(120, t + 1.25); // 越往后越闷
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.26, t + 0.05);
+    // 先落到五分之一，再用一条长斜坡淡出（指数淡出才有「慢慢散掉」的感觉）
+    g.gain.exponentialRampToValueAtTime(0.085, t + 0.45);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(ac.destination);
+    src.start(t);
+    src.stop(t + 1.45);
+  }
+
+  // 烧纸：火苗的呼呼声 + 几声噼啪，跟着烧穿时长一起淡下去
+  function sfxBurn(seconds) {
+    const ac = audioCtx();
+    if (!ac) return null;
+    const t = ac.currentTime;
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuffer(ac);
+    src.loop = true;
+    const bp = ac.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(420, t);
+    bp.frequency.linearRampToValueAtTime(760, t + seconds * 0.6);
+    bp.Q.value = 0.8;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.24, t + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.08, t + seconds * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ac.destination);
+    src.start(t);
+    src.stop(t + seconds + 0.05);
+
+    // 噼啪：随机撒几粒高频短脉冲，别多，多了像油锅
+    const nb = noiseBuffer(ac);
+    for (let i = 0; i < 7; i++) {
+      const at = t + 0.18 + Math.random() * seconds * 0.78;
+      const s2 = ac.createBufferSource();
+      s2.buffer = nb;
+      s2.playbackRate.value = 1 + Math.random() * 0.8;
+      const hp = ac.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 1300 + Math.random() * 2200;
+      const g2 = ac.createGain();
+      g2.gain.setValueAtTime(0.11, at);
+      g2.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
+      s2.connect(hp);
+      hp.connect(g2);
+      g2.connect(ac.destination);
+      s2.start(at, Math.random() * 1.3, 0.1);
+    }
+    return { src, g };
+  }
+
+  function stopBurnSfx() {
+    if (!burnSfx || !AC) {
+      burnSfx = null;
+      return;
+    }
+    const t = AC.currentTime;
+    try {
+      burnSfx.g.gain.cancelScheduledValues(t);
+      burnSfx.g.gain.setValueAtTime(Math.max(0.0001, burnSfx.g.gain.value), t);
+      burnSfx.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      burnSfx.src.stop(t + 0.22);
+    } catch (err) {
+      /* 已经停了就算了 */
+    }
+    burnSfx = null;
+  }
+
+  function startBurn(at) {
+    if (phase === "burn" || done) return;
+    if (waitTimer) { clearTimeout(waitTimer); waitTimer = 0; }
+    if (hintTimer) { clearTimeout(hintTimer); hintTimer = 0; }
+
+    // 火种：点哪儿就从哪儿烧；没人点（兜底）就从屏幕底下正中往上烧
+    if (at) {
+      origin = { x: Math.max(6, Math.min(W - 6, at.x)), y: Math.max(6, Math.min(H - 6, at.y)) };
+    } else {
+      origin = { x: W / 2, y: H * 1.06 };
+    }
+    maxR =
+      Math.max(
+        Math.hypot(origin.x, origin.y),
+        Math.hypot(W - origin.x, origin.y),
+        Math.hypot(origin.x, H - origin.y),
+        Math.hypot(W - origin.x, H - origin.y)
+      ) + 90;
+
+    // 先把「七团全亮」这张纸定住（点得早就把还没亮的补全），再取像素
+    try {
+      paint(INTRO_T.first + (count - 1) * INTRO_T.gap + INTRO_T.lit);
+      // 从这一刻开始，烧掉的像素要真的透出来 —— canvas 自己的黑底得先撤掉
+      cv.style.background = "transparent";
+      srcPix = ctx.getImageData(0, 0, W, H).data;
+      if (!srcPix || !srcPix.length) throw new Error("empty canvas pixels");
+      dstImg = ctx.createImageData(W, H);
+      N = W * H;
+      buildThreshold();
+    } catch (err) {
+      // 最后一道保险：万像素读不出来（比如被别的东西挡成跨源画布），也绝不能卡在黑屏
+      console.warn("[intro] 烧纸起不来，改为淡出进站：", err);
+      if (skipHint) {
+        skipHint.textContent = "（这块画布读不了像素，先直接进站）";
+        skipHint.classList.add("is-on");
+      }
+      finish();
+      return;
+    }
+    phase = "burn";
+    burnAt = performance.now();
+    lastBurn = 0;
+    embers = [];
+    // 点火声紧跟第一帧火：点下去就有「呼」的一声，手感立刻知道点到了
+    sfxIgnite();
+    // 第一次点击就把「欢迎回来」放出来，不等这张纸烧完
+    armWelcome();
+    burnSfx = sfxBurn(INTRO_T.burn / 1000);
+    hint("轻点跳过");
+  }
+
+  function burnFrame(now) {
+    const t = Math.min(1, (now - burnAt) / INTRO_T.burn);
+    const ease = t * t * (3 - 2 * t);
+    const flick = Math.sin(now * 0.011) * 5 + Math.sin(now * 0.027) * 2.4; // 火线自己抖
+    const R = maxR * ease + flick;
+
+    const o = dstImg.data;
+    o.set(srcPix);
+    for (let i = 0, p = 0; i < N; i++, p += 4) {
+      const d = thr[i] - R; // 正数=还没烧到，负数=已经过火
+      if (d <= -34) {
+        o[p + 3] = 0; // 烧没了：alpha 归 0，底下的页面就透出来
+        continue;
+      }
+      if (d <= -8) {
+        // 过火后剩下的灰：越靠近火线越实，颜色是暗褐的余烬
+        const k = (d + 34) / 26;
+        o[p + 3] = (255 * k * k) | 0;
+        o[p] = (40 + 34 * k) | 0;
+        o[p + 1] = (18 + 16 * k) | 0;
+        o[p + 2] = (10 + 8 * k) | 0;
+        continue;
+      }
+      if (d <= 9) {
+        // 火线本体：内侧白热、外侧橙红
+        const k = (d + 8) / 17;
+        o[p] = 255;
+        o[p + 1] = (255 - 86 * k) | 0;
+        o[p + 2] = (218 - 186 * k) | 0;
+        o[p + 3] = 255;
+        continue;
+      }
+      if (d <= 40) {
+        // 还没烧到，但已经被烤焦发黑
+        const k = 1 - (d - 9) / 31;
+        const a = 0.92 * k * k;
+        o[p] = (o[p] * (1 - a) + 30 * a) | 0;
+        o[p + 1] = (o[p + 1] * (1 - a) + 13 * a) | 0;
+        o[p + 2] = (o[p + 2] * (1 - a) + 9 * a) | 0;
+        continue;
+      }
+    }
+    ctx.putImageData(dstImg, 0, 0);
+
+    // 火星子：沿火线边缘往上飘，烧穿的时候最密
+    const spawn = t < 0.98 ? 2 + (Math.random() < 0.5 ? 1 : 0) : 0;
+    for (let s = 0; s < spawn; s++) {
+      const ang = Math.random() * Math.PI * 2; // 整圈都撒（火种可能点在屏幕任何地方）
+      const rr = R * (0.95 + Math.random() * 0.08);
+      embers.push({
+        x: origin.x + Math.cos(ang) * rr,
+        y: origin.y + Math.sin(ang) * rr,
+        vx: (Math.random() - 0.5) * 0.06,
+        vy: -(0.05 + Math.random() * 0.11),
+        born: now,
+        life: 620 + Math.random() * 620,
+        r: 1 + Math.random() * 1.8,
+      });
+    }
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = embers.length - 1; i >= 0; i--) {
+      const e = embers[i];
+      const age = now - e.born;
+      if (age > e.life || e.y < -24) {
+        embers.splice(i, 1);
+        continue;
+      }
+      const k = 1 - age / e.life;
+      e.x += e.vx + Math.sin((now + e.born) * 0.004) * 0.35;
+      e.y += e.vy * (0.7 + k * 0.6);
+      ctx.fillStyle = "rgba(255," + ((150 + 70 * k) | 0) + "," + ((60 + 60 * k) | 0) + "," + (k * k).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r * (0.5 + k), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+
+    // 火线扫过哪团就把哪团掐掉（它们在 canvas 上层，不然会浮在洞口上面）
+    burnSpirits(R);
+  }
+
+  /* ---------- 收尾 / 跳过 ---------- */
+  function finish() {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(raf);
+    if (waitTimer) clearTimeout(waitTimer);
+    if (hintTimer) clearTimeout(hintTimer);
+    stopBurnSfx();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    document.body.classList.remove("intro-lock");
+    cv.classList.add("is-done");
+    wrap.classList.add("is-done");
+    if (skipHint) skipHint.classList.add("is-done");
+
+    // 招呼已经在第一次点击的时候放过了，这里只是兜底（早就播过就直接跳过）
+    armWelcome();
+
+    window.removeEventListener("pointerdown", onTap, true);
+    window.removeEventListener("pointerup", onTap, true);
+    window.removeEventListener("click", onTap, true);
+    window.removeEventListener("keydown", onTap, true);
+    window.removeEventListener("wheel", onTap, true);
+    window.removeEventListener("touchstart", onTap, true);
+    setTimeout(() => {
+      cv.remove();
+      wrap.remove();
+      if (skipHint) skipHint.remove();
+    }, 340);
+  }
+
+  // 提示文案换一句（顺便让它浮出来）
+  function hint(txt) {
+    if (!skipHint) return;
+    if (skipHint.textContent !== txt) skipHint.textContent = txt;
+    skipHint.classList.add("is-on");
+  }
+
+  // 点击的屏幕坐标 → canvas 像素坐标（canvas 像素尺寸可能封顶，和 CSS 尺寸不是一个比）
+  function tapPoint(e) {
+    if (!e || e.type === "keydown") return null;
+    // 注意 0 也是合法坐标（贴着左/上边点），别用真值判断
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return null;
+    const cw = cv.clientWidth || W;
+    const ch = cv.clientHeight || H;
+    return { x: (e.clientX * W) / cw, y: (e.clientY * H) / ch };
+  }
+
+  // 一个手势分三种意思：亮着的时候点 = 烧、等点击的时候点 = 烧、烧的过程中点 = 跳过。
+  // 一次点击会连着来 pointerdown → pointerup → click，用时间窗只认第一下，
+  // 万一某个浏览器没给 pointerdown，后面两下也能兜住。
+  function onTap(e) {
+    if (done) return;
+    const now = performance.now();
+    if (now - lastTapAt < 300) return;
+    lastTapAt = now;
+    if (e && e.cancelable && e.type !== "keydown") e.preventDefault();
+    if (!started) {
+      // 魂图还没加载完就点了：别憋着，直接进站
+      finish();
+      return;
+    }
+    if (phase === "lit" || phase === "wait") startBurn(tapPoint(e));
+    else finish();
+  }
+
+  /* ---------- 主循环 ---------- */
+  function tick(now) {
+    if (done) return;
+    if (phase === "lit") {
+      const t = now - startAt;
+      paint(t);
+      const allLit = INTRO_T.first + (count - 1) * INTRO_T.gap + INTRO_T.lit;
+      if (t >= allLit) {
+        // 七团都亮了：停在这儿等用户点，不再自己开烧
+        phase = "wait";
+        paint(allLit);
+        hintTimer = setTimeout(() => {
+          if (phase === "wait") hint("轻点，烧掉这张纸");
+        }, INTRO_T.hold);
+        waitTimer = setTimeout(() => startBurn(null), WAIT_MS); // 兜底：一直没人点就自己烧
+      }
+    } else if (phase === "burn" && now - lastBurn >= 24) {
+      // 逐像素那段不必跑满 60fps，25~40fps 看着正好，也省电
+      lastBurn = now;
+      burnFrame(now);
+      if (now - burnAt >= INTRO_T.burn + 80) {
+        finish();
+        return;
+      }
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  function kick() {
+    if (started || done) return;
+    started = true;
+    layout();
+    startAt = performance.now() + 40;
+    // 阈值要等用户点了、知道火种在哪儿才算；噪声这部分和位置无关，先趁空闲烤好
+    if (window.requestIdleCallback) {
+      requestIdleCallback(buildNoise, { timeout: 1200 });
+    } else {
+      setTimeout(buildNoise, 300);
+    }
+    raf = requestAnimationFrame(tick);
+    // 手势监听已经在 initIntro 开头挂好了，这里不再重复注册
+  }
+
+  // 图片全部到齐就开播；2.6 秒还没齐也先播（缺哪团就少哪团，不卡人）
+  Promise.all(
+    imgs.map(
+      (im) =>
+        new Promise((res) => {
+          if (im.complete && im.naturalWidth) return res();
+          im.onload = res;
+          im.onerror = res;
+        })
+    )
+  ).then(kick);
+  setTimeout(kick, 2600);
+
+  // 开屏期间改窗口大小：还没开烧就重排（已经烧了就不动，免得像素错位）
+  window.addEventListener("resize", () => {
+    if (done || phase === "burn" || !started) return;
+    layout();
+    startAt = performance.now();
+    if (phase === "wait") {
+      // 等点击的时候重排，重画一遍定格的七团
+      paint(INTRO_T.first + (count - 1) * INTRO_T.gap + INTRO_T.lit);
+    }
+  });
+}
+
+initIntro();
 
 /* 留给以后扩展：在控制台或新脚本里可以直接调用
    MyCorner.pop()                         戳一下（放一只出来 + 计数）
@@ -2142,6 +3755,7 @@ window.MyCorner = {
   render: renderCount,
   corner: cornerSwitch,
 };
+
 
 
 

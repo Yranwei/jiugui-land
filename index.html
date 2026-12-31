@@ -26,12 +26,47 @@
     if (m && dark) m.setAttribute("content", "#140e17");
   })();
 </script>
-<link rel="stylesheet" href="assets/css/style.css" />
+<link rel="stylesheet" href="assets/css/style.css?v=25" />
 <!-- 她在 <template> 里，模板内容平时不加载；先预取（15KB），第一次点就不用等 -->
 <link rel="preload" as="image" href="assets/img/character.png" />
+<!-- 开场招呼：和页面解析并行拉，语音一能出声就播 -->
+<link rel="preload" as="audio" href="assets/audio/voice/DL_HuiLai.mp3" type="audio/mpeg" />
 </head>
 
 <body>
+<!-- 开屏：黑纸上七团魂火依次亮起，然后一条火线把黑纸吃掉、露出后面的站。
+     整块画在 canvas 上（脚本见 main.js 的 initIntro），轻点/按键/滚轮可跳过。 -->
+<canvas class="intro-fx" id="introFx" aria-hidden="true"></canvas>
+<div class="intro-skip" id="introSkip" aria-hidden="true"></div>
+<script>
+  // main.js 是 defer 的，弱网首访时它还没跑完；这段时间点一下不该「毫无反应」。
+  // 这里放一段极早的兜底：只要 main.js 还没接管（window.__introReady 未置位），
+  // 点一下就淡出开屏、解锁滚动，直接进站。接管后它自己退出，不参合后面的点击。
+  (function () {
+    function earlyOff() {
+      var cv = document.getElementById("introFx");
+      if (!cv) {
+        document.removeEventListener("pointerdown", earlyOff, true);
+        return;
+      }
+      if (window.__introReady) {
+        document.removeEventListener("pointerdown", earlyOff, true);
+        return;
+      }
+      cv.style.opacity = "0";
+      cv.style.pointerEvents = "none";
+      document.body.classList.remove("intro-lock");
+      document.removeEventListener("pointerdown", earlyOff, true);
+      setTimeout(function () {
+        if (cv.parentNode) cv.parentNode.removeChild(cv);
+      }, 340);
+      var s = document.getElementById("introSkip");
+      if (s) s.style.display = "none";
+    }
+    document.addEventListener("pointerdown", earlyOff, true);
+  })();
+</script>
+
 <!-- 背景装饰 -->
 <div class="bg-dots" aria-hidden="true"></div>
 <div class="bg-blob bg-blob--a" aria-hidden="true"></div>
@@ -103,7 +138,13 @@
 
       <div class="burst" id="burst" aria-hidden="true"></div>
 
-      <p class="stage__hint" id="stageHint">点一下她就跑出来，跑的时候可以摸头</p>
+      <p class="stage__hint" id="stageHint"></p>
+
+      <!-- 字幕：谁的人声在响就显示那一句（日语原话 + 中文），说完停一下自动消失 -->
+      <div class="stage__sub" id="stageSub" aria-live="polite" aria-atomic="true">
+        <p class="stage__sub-ja" id="stageSubJa"></p>
+        <p class="stage__sub-zh" id="stageSubZh"></p>
+      </div>
     </div>
 
     <div class="cta-row">
@@ -163,38 +204,56 @@
 <div class="corner-gif corner-gif--front" id="cornerGifFront" aria-hidden="true"></div>
 <div class="corner-glove" id="cornerGlove" aria-hidden="true"><span class="glove__arm"><span class="glove__hand"></span></span></div>
 
+<!-- 摆在柜台上的空玻璃杯，在小恶魔左手边。点它弹出「重调 / 干杯」 -->
+<button class="desk-cup" type="button" id="deskCup" aria-expanded="false" aria-haspopup="true" aria-controls="cupMenu" title="杯子">
+  <img src="assets/img/glass-a.png" alt="" width="254" height="360" draggable="false" />
+</button>
+<div class="cup-menu" id="cupMenu">
+  <button class="cup-menu__item" type="button" data-cup="reset">重调</button>
+  <button class="cup-menu__item" type="button" data-cup="cheers">干杯</button>
+</div>
+
+<!-- 干杯后站起来的她：举杯 → 喝 → 醉 → 待机（一张 12 列 × 4 行的图集，JS 按时间切帧） -->
+<div class="corner-anim" id="cupAnim" aria-hidden="true"></div>
+
 <!-- 屏幕最底下的桌沿：铺满整宽、压在小动画前面，她就像扒着桌边趴着。
      被摸头的时候这一层完全不参与缩放，所以边框永远不动。 -->
 <div class="desk-edge" aria-hidden="true"></div>
 
-<!-- 左下角：事件 + 背景音乐 + 换歌；嘉宾就位后再多出「换嘉宾 / 换音效」两个小按钮 -->
-<div class="dock">
-  <div class="dock-event">
-    <button class="dock__btn" type="button" id="eventBtn" aria-expanded="false" aria-haspopup="true" title="限时事件">
-      <span class="dock__ico" aria-hidden="true">✦</span>
-      <span class="dock__txt">事件</span>
-    </button>
-    <div class="event-menu" id="eventMenu">
-      <button class="event-menu__item" type="button" data-event="xmas">圣诞</button>
-      <button class="event-menu__item" type="button" data-event="wine">朋友的酒</button>
+<!-- 左下角：事件 + 背景音乐 + 换歌；嘉宾就位后再多出「换嘉宾 / 换音效」两个小按钮
+     手机窄屏放不下五个，收进「菜单」里，点一下才展开（桌面端还是一个挨一个排着） -->
+<div class="dock" id="dock">
+  <button class="dock__btn dock__more" type="button" id="dockMore" aria-expanded="false" aria-controls="dockList" aria-haspopup="true" title="更多">
+    <img class="dock__usagi" src="assets/img/dock-usagi.webp?v=1" alt="" width="173" height="168" draggable="false" />
+  </button>
+  <div class="dock__list" id="dockList">
+    <div class="dock-event">
+      <button class="dock__btn" type="button" id="eventBtn" aria-expanded="false" aria-haspopup="true" title="限时事件">
+        <span class="dock__ico" aria-hidden="true">✦</span>
+        <span class="dock__txt">事件</span>
+      </button>
+      <div class="event-menu" id="eventMenu">
+        <button class="event-menu__item" type="button" data-event="xmas">圣诞</button>
+        <button class="event-menu__item" type="button" data-event="wine">朋友的酒</button>
+      </div>
     </div>
+    <button class="dock__btn" type="button" id="bgmBtn" aria-pressed="false" title="背景音乐">
+      <img class="dock__ico" src="assets/img/recorder.png" alt="" width="16" height="16" />
+      <span class="dock__txt">音乐</span>
+    </button>
+    <button class="dock__btn" type="button" id="bgmNext" title="换一首背景音乐">
+      <span class="dock__ico" aria-hidden="true">↻</span>
+      <span class="dock__txt">换歌</span>
+    </button>
+    <button class="dock__btn is-hidden" type="button" id="guestReset" title="换一张图当嘉宾">
+      <span class="dock__ico" aria-hidden="true">↻</span>
+      <span class="dock__txt">换嘉宾</span>
+    </button>
+    <button class="dock__btn is-hidden" type="button" id="guestSound" title="给嘉宾换一个出场音效">
+      <span class="dock__ico" aria-hidden="true">♪</span>
+      <span class="dock__txt" id="guestSoundTxt">换音效</span>
+    </button>
   </div>
-  <button class="dock__btn" type="button" id="bgmBtn" aria-pressed="false" title="背景音乐">
-    <img class="dock__ico" src="assets/img/recorder.png" alt="" width="16" height="16" />
-    <span class="dock__txt">音乐</span>
-  </button>
-  <button class="dock__btn" type="button" id="bgmNext" title="换一首背景音乐">
-    <span class="dock__ico" aria-hidden="true">↻</span>
-    <span class="dock__txt">换歌</span>
-  </button>
-  <button class="dock__btn is-hidden" type="button" id="guestReset" title="换一张图当嘉宾">
-    <span class="dock__ico" aria-hidden="true">↻</span>
-    <span class="dock__txt">换嘉宾</span>
-  </button>
-  <button class="dock__btn is-hidden" type="button" id="guestSound" title="给嘉宾换一个出场音效">
-    <span class="dock__ico" aria-hidden="true">♪</span>
-    <span class="dock__txt" id="guestSoundTxt">换音效</span>
-  </button>
 </div>
 <input type="file" id="guestAudioFile" accept="audio/*" hidden />
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -227,6 +286,24 @@
       </span>
       <input type="checkbox" class="switch" id="optViz" checked />
     </label>
+
+    <!-- 空闲自语：隔一段时间没人操作，她自己随口感叹一组（成对的两句连着说） -->
+    <label class="row">
+      <span class="row__text">
+        <strong>空闲自语</strong>
+        <small>一段时间没人碰她，她会自己说一小段</small>
+      </span>
+      <input type="checkbox" class="switch" id="optIdleVoice" checked />
+    </label>
+
+    <div class="vols vols--idle" id="idleVoiceWrap">
+      <p class="vols__title">空闲多久说一次</p>
+      <label class="vol">
+        <span class="vol__name">间隔</span>
+        <input class="range" type="range" id="idleGap" min="10" max="180" step="5" value="30" aria-label="空闲自语间隔" />
+        <span class="vol__num" id="idleGapNum">30 秒</span>
+      </label>
+    </div>
 
     <!-- 三路音量：语音（右下角那只）/ 音乐（背景音乐）/ 音效（其它） -->
     <div class="vols vols--sound">
@@ -289,6 +366,6 @@
   </form>
 </dialog>
 
-<script src="assets/js/main.js" defer></script>
+<script src="assets/js/main.js?v=30" defer></script>
 </body>
 </html>
